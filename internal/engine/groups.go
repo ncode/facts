@@ -225,15 +225,16 @@ func factHierarchyMatch[T any](name string, lookup func(string) (T, bool)) (stri
 	}
 }
 
-// FilterDisabledFacts removes facts whose root name is disabled.
+// FilterDisabledFacts removes disabled facts and prunes their disabled children.
 func FilterDisabledFacts(facts []ResolvedFact, disabled map[string]bool) []ResolvedFact {
 	if len(disabled) == 0 {
 		return facts
 	}
 	filtered := make([]ResolvedFact, 0, len(facts))
 	for _, fact := range facts {
-		root, _, _ := strings.Cut(fact.Name, ".")
-		if disabled[fact.Name] || disabled[root] {
+		if _, _, blocked := factHierarchyMatch(fact.Name, func(name string) (bool, bool) {
+			return true, disabled[name]
+		}); blocked {
 			continue
 		}
 		fact.Value = pruneDisabledDescendants(fact.Name, fact.Value, disabled)

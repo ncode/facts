@@ -51,7 +51,22 @@
   the version fast path's crutch exports) are removed. No public API, CLI flag,
   output, input-source precedence, diagnostic, or cache behavior changes.
 
+### Security
+
+- EC2 inventory skips instance profile and instance identity role credential
+  branches before retrieving metadata. Discovery discards old cache groups
+  containing EC2 metadata. Review access to any previously exported inventory.
+
 ### Fixed
+
+- Partial discovery honors disabled facts and query scope. Whole-tree and
+  individual views agree on the winning source for a structured fact.
+- Persistent cache hits preserve exact integers. Filename TTLs reuse all
+  eligible facts from an external file or executable across queries.
+- Fact commands bound the wait for output pipes held open by descendants.
+- Go snapshots preserve cycles in registered values. Typed decoding reports an
+  error for a cyclic subtree.
+- FreeBSD ARM mount facts report byte counts above 2 GiB accurately.
 
 - The DragonFly `disks`/`partitions` probe no longer reports empty memory-disk
   (`md`) phantoms and no longer fans out `disklabel` across non-existent slice

@@ -17,7 +17,7 @@ import (
 //
 // The exclusion list is the documented seam boundary: the seam implementation
 // itself (session*.go), the external-fact loader (external.go), the persistent
-// cache (cache.go), config parsing (config.go), and the syscall-tagged statfs
+// cache (cache.go and external_cache.go), config parsing (config.go), and the syscall-tagged statfs
 // files. Test files are not resolvers and are not scanned.
 func TestNoRawHostIOInResolvers(t *testing.T) {
 	forbidden := map[string]map[string]bool{
@@ -26,9 +26,10 @@ func TestNoRawHostIOInResolvers(t *testing.T) {
 		"exec":     {"Command": true, "CommandContext": true},
 	}
 	excludedExact := map[string]bool{
-		"external.go": true,
-		"cache.go":    true,
-		"config.go":   true,
+		"external.go":       true,
+		"cache.go":          true,
+		"external_cache.go": true,
+		"config.go":         true,
 	}
 	excludedPrefix := []string{"session", "statfs"}
 

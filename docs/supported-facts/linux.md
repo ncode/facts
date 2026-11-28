@@ -99,7 +99,7 @@ $ facts --json
 | `dmi.product.serial_number` | `string` | yes | The serial number of the system. |
 | `dmi.product.uuid` | `string` | yes | The hardware UUID of the system. |
 | `dmi.product.version` | `string` | yes | The product version of the system. |
-| `ec2_metadata` | `map` | yes | The EC2 instance metadata tree, on AWS instances. |
+| `ec2_metadata` | `map` | yes | EC2 instance metadata on AWS instances, with role credential branches omitted. |
 | `ec2_userdata` | `string` | yes | The EC2 instance user data, on AWS instances that define it. |
 | `facterversion` | `string` | no | The Facter compatibility version of the Facts engine. |
 | `filesystems` | `array` | no | The usable filesystem types, as an array of type names. |

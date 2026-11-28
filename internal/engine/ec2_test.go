@@ -2,13 +2,73 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestEC2Metadata_skipsCredentialBranches(t *testing.T) {
+	var excludedRequests atomic.Int32
+	responses := map[string]string{
+		"/latest/api/token":                               "fixture-token",
+		"/latest/meta-data/":                              "iam/\nidentity-credentials/",
+		"/latest/meta-data/iam/":                          "info\nsecurity-credentials/",
+		"/latest/meta-data/iam/info":                      "profile-info",
+		"/latest/meta-data/identity-credentials/":         "ec2/",
+		"/latest/meta-data/identity-credentials/ec2/":     "info\nsecurity-credentials",
+		"/latest/meta-data/identity-credentials/ec2/info": "identity-info",
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/security-credentials") {
+			excludedRequests.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		body, ok := responses[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	client := newEC2Client(server.URL+"/latest", server.Client())
+	var debugMessages, warnings, reportedErrors []string
+	s := NewSessionContext(t.Context())
+	s.logger = captureLogger(&debugMessages, &warnings, &reportedErrors)
+	snap := newSnapshot(ec2Facts(s, client, virtualization{Name: "aws"}), s.logger)
+	if got := excludedRequests.Load(); got != 0 {
+		t.Errorf("excluded requests = %d, want 0", got)
+	}
+	want := map[string]any{
+		"iam": map[string]any{"info": "profile-info"},
+		"identity-credentials": map[string]any{
+			"ec2": map[string]any{"info": "identity-info"},
+		},
+	}
+	if got := snap.Tree()["ec2_metadata"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("ec2_metadata = %#v, want %#v", got, want)
+	}
+	if _, err := snap.Value("ec2_metadata.iam.security-credentials"); !errors.Is(err, ErrFactNotFound) {
+		t.Errorf("excluded metadata query error = %v", err)
+	}
+	output, err := FormatJSON(snap.OutputProjection(false))
+	if err != nil || !strings.Contains(output, "profile-info") || strings.Contains(output, "security-credentials") {
+		t.Errorf("JSON inventory = %q, %v", output, err)
+	}
+	for _, messages := range [][]string{debugMessages, warnings, reportedErrors} {
+		if strings.Contains(strings.Join(messages, "\n"), "security-credentials") {
+			t.Error("diagnostics included an excluded credential branch")
+		}
+	}
+}
 
 func TestEC2Metadata_fetchesRecursiveMetadataWithIMDSv2Token(t *testing.T) {
 	requests := map[string]string{}

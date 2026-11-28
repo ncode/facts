@@ -1049,12 +1049,12 @@ func TestFilterDisabledFacts_blocksExactNameAndRoot(t *testing.T) {
 	}
 }
 
-func TestFilterDisabledFactsKeepsFlatDottedFactWhenMiddleSegmentDisabled(t *testing.T) {
-	facts := []ResolvedFact{{Name: "a.b.c", Value: "kept", Type: "file"}}
+func TestFilterDisabledFactsDropsFlatDottedFactWhenMiddleSegmentDisabled(t *testing.T) {
+	facts := []ResolvedFact{{Name: "a.b.c", Value: "blocked", Type: "external"}}
 
 	got := FilterDisabledFacts(facts, map[string]bool{"a.b": true})
-	if !reflect.DeepEqual(got, facts) {
-		t.Fatalf("FilterDisabledFacts(a.b) = %#v, want flat dotted fact kept %#v", got, facts)
+	if len(got) != 0 {
+		t.Fatalf("FilterDisabledFacts(a.b) = %#v, want descendant omitted", got)
 	}
 
 	if got := FilterDisabledFacts(facts, map[string]bool{"a": true}); len(got) != 0 {

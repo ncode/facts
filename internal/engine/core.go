@@ -294,7 +294,7 @@ func memorySwapValues(totalBytes, availableBytes int) memorySwapFactValues {
 // unprivileged writer (used + available), so root-reserved blocks read the
 // same percentage df reports and a fully used mount (available == 0) reads
 // 100%, not 0%. An empty or unknown mount (used <= 0) reads 0%.
-func filesystemCapacity(used, available int) string {
+func filesystemCapacity(used, available int64) string {
 	if available <= 0 {
 		// No space available — full. Covers full read-only mounts and the
 		// zero-size special filesystems (/dev/pts, hugepages) that Facter
@@ -305,8 +305,8 @@ func filesystemCapacity(used, available int) string {
 	if used <= 0 {
 		return "0%"
 	}
-	total := used + available
-	percent := 100.0 * float64(used) / float64(total)
+	total := float64(used) + float64(available)
+	percent := 100.0 * float64(used) / total
 	return strconv.FormatFloat(percent, 'f', 2, 64) + "%"
 }
 

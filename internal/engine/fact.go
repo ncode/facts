@@ -17,6 +17,13 @@ type ResolvedFact struct {
 	File      string
 }
 
+func integerFact(value int64) any {
+	if int64(int(value)) == value {
+		return int(value)
+	}
+	return value
+}
+
 // Collection builds the structured fact tree used when no explicit query is provided.
 func Collection(facts []ResolvedFact) map[string]any {
 	return CollectionWithDottedFacts(facts, false)
@@ -39,8 +46,14 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
 	root := make(map[string]any, len(facts))
 	var collisions []ResolvedFact
-	for _, fact := range facts {
-		if fact.Value == nil {
+	winners := make(map[string]int, len(facts))
+	for i, fact := range facts {
+		if fact.Value != nil {
+			winners[fact.Name] = i
+		}
+	}
+	for i, fact := range facts {
+		if fact.Value == nil || winners[fact.Name] != i {
 			continue
 		}
 		parts := strings.Split(fact.Name, ".")

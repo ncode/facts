@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,7 +17,10 @@ import (
 	"time"
 )
 
-const cacheFormatVersion = 1
+const (
+	cacheFormatVersion    = 1
+	ec2CacheFormatVersion = 2
+)
 
 var (
 	cacheRemove    = os.Remove
@@ -215,6 +220,9 @@ func (fc *FactCache) CacheFacts(facts []ResolvedFact) error {
 			continue
 		}
 		data["cache_format_version"] = cacheFormatVersion
+		if cacheHasEC2Metadata(data) {
+			data["cache_format_version"] = ec2CacheFormatVersion
+		}
 		encoded, err := json.MarshalIndent(data, "", "  ")
 		if err != nil {
 			return err
@@ -347,8 +355,8 @@ func cacheContainsFacts(path string, data map[string]any, log *slog.Logger) bool
 	if err != nil {
 		return false
 	}
-	var decoded any
-	if err := json.Unmarshal(existing, &decoded); err != nil {
+	decoded, err := decodeCacheData(existing)
+	if err != nil {
 		log.Debug(fmt.Sprintf("Failed to read cache file %s. Detail: %v", path, err))
 		return false
 	}
@@ -359,6 +367,9 @@ func cacheContainsFacts(path string, data map[string]any, log *slog.Logger) bool
 	cached, ok := decoded.(map[string]any)
 	if !ok {
 		log.Debug(fmt.Sprintf("No keys found in %s. Detail: cached data has no object keys", path))
+		return false
+	}
+	if !validCacheVersion(cached) {
 		return false
 	}
 	for key := range data {
@@ -378,16 +389,79 @@ func (fc *FactCache) readCache(group string) (map[string]any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var decoded map[string]any
-	if err := json.Unmarshal(data, &decoded); err != nil {
+	value, err := decodeCacheData(data)
+	decoded, ok := value.(map[string]any)
+	if err != nil || !ok || !validCacheVersion(decoded) {
 		deleteCacheFile(path, fc.logger())
 		return nil, false
 	}
-	if decoded["cache_format_version"] != float64(cacheFormatVersion) {
-		deleteCacheFile(path, fc.logger())
-		return nil, false
-	}
+	cacheValue(decoded)
 	return decoded, true
+}
+
+func decodeCacheData(data []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("unexpected data after cache object")
+	}
+	return decoded, nil
+}
+
+func cacheValue(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return integerFact(n)
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n
+		}
+		if strings.ContainsAny(v.String(), ".eE") {
+			if n, err := v.Float64(); err == nil {
+				return n
+			}
+		}
+	case map[string]any:
+		for name, child := range v {
+			v[name] = cacheValue(child)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = cacheValue(child)
+		}
+	}
+	return value
+}
+
+func validCacheVersion(data map[string]any) bool {
+	number, ok := data["cache_format_version"].(json.Number)
+	if !ok {
+		return false
+	}
+	version, err := number.Float64()
+	if err != nil {
+		return false
+	}
+	if cacheHasEC2Metadata(data) {
+		// Older collectors could store role credentials alongside inventory.
+		return version == ec2CacheFormatVersion
+	}
+	return version == cacheFormatVersion
+}
+
+func cacheHasEC2Metadata(data map[string]any) bool {
+	for name := range data {
+		if factHierarchyCovers("ec2_metadata", name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (fc *FactCache) cachePath(group string) (string, bool) {

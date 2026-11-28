@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,6 +64,44 @@ func seedCacheFile(t *testing.T, path string, data map[string]any) {
 
 func cachingResolver(value string) func(context.Context) (any, error) {
 	return func(context.Context) (any, error) { return value, nil }
+}
+
+func TestWithCache_discardsLegacyEC2MetadataGroup(t *testing.T) {
+	for _, query := range [][]string{nil, {"ec2_metadata.iam.info"}} {
+		t.Run(fmt.Sprint(query), func(t *testing.T) {
+			dir := redirectCacheDir(t)
+			conf := filepath.Join(t.TempDir(), "facts.conf")
+			err := os.WriteFile(conf, []byte(`fact-groups : { inventory : [ec2_metadata, fixture_sibling] }
+facts : { ttls : [ {"inventory" : "30 days"} ] }`), 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seedCacheFile(t, filepath.Join(dir, "inventory"), map[string]any{
+				"ec2_metadata": map[string]any{
+					"iam": map[string]any{"info": "stale", "security-credentials": "fixture"},
+				},
+				"fixture_sibling": "cached",
+			})
+			eng, err := New(WithCache(), WithConfigFile(conf),
+				WithFact("fixture_sibling", cachingResolver("fresh")),
+				WithFact("ec2_metadata", func(context.Context) (any, error) {
+					return map[string]any{"iam": map[string]any{"info": "fresh"}}, nil
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, err := eng.Discover(t.Context(), query...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := snap.Value("ec2_metadata.iam.info"); err != nil || got != "fresh" {
+				t.Errorf("metadata info = %v, %v, want fresh", got, err)
+			}
+			if _, err := snap.Value("ec2_metadata.iam.security-credentials"); !errors.Is(err, ErrFactNotFound) {
+				t.Errorf("excluded metadata lookup error = %v", err)
+			}
+		})
+	}
 }
 
 // TestWithCache_persistsResolvedFactToDisk proves the write half of the cache
@@ -163,5 +203,35 @@ func TestWithoutCache_ignoresExistingCache(t *testing.T) {
 	}
 	if got != "fresh" {
 		t.Fatalf("demo = %#v, want %q — without WithCache the seeded cache must be ignored", got, "fresh")
+	}
+}
+
+func TestWithCache_roundTripsExactIntegers(t *testing.T) {
+	redirectCacheDir(t)
+	type numbers struct {
+		Signed   int64
+		Unsigned uint64
+		Fraction float64
+	}
+	want := numbers{math.MinInt64, math.MaxUint64, 1.25}
+	const large = int64(9007199254740993)
+	eng, err := New(WithCache(), WithConfigFile(writeTTLConfig(t, "sample")),
+		WithFact("sample", func(context.Context) (any, error) {
+			return map[string]any{"nested": want, "scalar": large}, nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := range 2 {
+		snap, err := eng.Discover(t.Context(), "sample")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := As[numbers](snap, "sample.nested"); err != nil || got != want {
+			t.Errorf("run %d: nested = %+v, %v, want %+v", run, got, err, want)
+		}
+		if got, err := As[int64](snap, "sample.scalar"); err != nil || got != large {
+			t.Errorf("run %d: scalar = %d, %v, want %d", run, got, err, large)
+		}
 	}
 }

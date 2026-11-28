@@ -159,7 +159,7 @@ dmi.product.version:
 ec2_metadata:
   type: map
   open_subtree: true
-  description: The EC2 instance metadata tree, on AWS instances.
+  description: EC2 instance metadata on AWS instances, with role credential branches omitted.
   platforms: [linux, windows, freebsd]
   conditional: true
 ec2_userdata:

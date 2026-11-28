@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -448,6 +449,36 @@ func TestOSHostRunTimesOutWedgedCommand(t *testing.T) {
 	if got != "" {
 		t.Fatalf("osHost.run() = %q, want empty output on timeout", got)
 	}
+}
+
+func TestCommandRunnersBoundInheritedPipes(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		t.Skip("uses a POSIX shell")
+	}
+	const script = "sleep 2 & printf ready"
+	t.Run("core", func(t *testing.T) {
+		start := time.Now()
+		got := (osHost{}).run(t.Context(), "/bin/sh", "-c", script)
+		if got != "" || time.Since(start) >= 1500*time.Millisecond {
+			t.Errorf("output = %q after %v, want bounded failure", got, time.Since(start))
+		}
+	})
+	t.Run("external", func(t *testing.T) {
+		start := time.Now()
+		_, _, err := runExternalFactCommand(t.Context(), "/bin/sh", "-c", script)
+		if !errors.Is(err, exec.ErrWaitDelay) || time.Since(start) >= 1500*time.Millisecond {
+			t.Errorf("error = %v after %v, want bounded pipe wait", err, time.Since(start))
+		}
+	})
+	t.Run("external cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, _, err := runExternalFactCommand(ctx, "/bin/sh", "-c", script+"; wait")
+		if err == nil || ctx.Err() != context.DeadlineExceeded || time.Since(start) >= 1500*time.Millisecond {
+			t.Errorf("error = %v after %v, context = %v, want bounded deadline failure", err, time.Since(start), ctx.Err())
+		}
+	})
 }
 
 func TestCoreCommandEnvWindowsKeepsEnvButOverridesPathAndRoot(t *testing.T) {

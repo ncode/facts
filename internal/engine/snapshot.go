@@ -278,103 +278,101 @@ func setReflectValue(dst reflect.Value, value any) {
 	}
 }
 
-// NormalizeCustomValue canonicalizes a custom fact value: time.Time values
-// become RFC 3339 strings and string-keyed maps become map[string]any, so the
-// canonical tree holds only tree-shaped data.
+// NormalizeCustomValue canonicalizes time values and string-keyed maps and
+// preserves references within the copied graph.
 func NormalizeCustomValue(value any) any {
-	return normalizeCustomValue(value)
+	copy := customValueCopy{
+		normalized: make(map[deepCopyVisit]reflect.Value),
+		native:     make(map[deepCopyVisit]reflect.Value),
+	}
+	return copy.normalize(value)
 }
 
-func normalizeCustomValue(value any) any {
+type customValueCopy struct {
+	normalized map[deepCopyVisit]reflect.Value
+	native     map[deepCopyVisit]reflect.Value
+}
+
+func (c *customValueCopy) normalize(value any) any {
+	rv := reflect.ValueOf(value)
+	if copied, ok := deepCopySeenValue(rv, c.normalized); ok {
+		return copied.Interface()
+	}
 	switch v := value.(type) {
 	case time.Time:
 		return v.Format(time.RFC3339)
 	case []any:
 		out := make([]any, len(v))
+		out = c.rememberContainer(rv, reflect.ValueOf(out)).Interface().([]any)
 		for i, item := range v {
-			out[i] = normalizeCustomValue(item)
+			out[i] = c.normalize(item)
 		}
 		return out
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			out[key] = normalizeCustomValue(item)
+	}
+	if rv.Kind() == reflect.Map && rv.Type().Key().Kind() == reflect.String {
+		out := make(map[string]any, rv.Len())
+		out = c.rememberContainer(rv, reflect.ValueOf(out)).Interface().(map[string]any)
+		iter := rv.MapRange()
+		for iter.Next() {
+			out[iter.Key().String()] = c.normalize(iter.Value().Interface())
 		}
 		return out
-	default:
-		if out, ok := normalizeStringKeyMap(v); ok {
-			return out
+	}
+	return deepCopyValueSeen(value, c.native)
+}
+
+func (c *customValueCopy) rememberContainer(source, canonical reflect.Value) reflect.Value {
+	// Concrete fields can share a normalized container when the types allow it.
+	// Otherwise they need a copy that fits the source's native type.
+	if canonical.Type().ConvertibleTo(source.Type()) {
+		if copied, ok := deepCopySeenValue(source, c.native); ok {
+			canonical = copied.Convert(canonical.Type())
+		} else {
+			rememberDeepCopy(source, canonical.Convert(source.Type()), c.native)
 		}
-		return value
 	}
+	rememberDeepCopy(source, canonical, c.normalized)
+	return canonical
 }
 
-func normalizeStringKeyMap(value any) (map[string]any, bool) {
-	rv := reflect.ValueOf(value)
-	if !rv.IsValid() || rv.Kind() != reflect.Map || rv.Type().Key().Kind() != reflect.String {
-		return nil, false
-	}
-
-	out := make(map[string]any, rv.Len())
-	for _, key := range rv.MapKeys() {
-		out[key.String()] = normalizeCustomValue(rv.MapIndex(key).Interface())
-	}
-	return out, true
-}
-
-// CustomValueContainsNullByte reports whether any string within value
-// contains a null byte, which the input contract rejects.
+// CustomValueContainsNullByte reports whether a public string or map key in the
+// value contains a null byte.
 func CustomValueContainsNullByte(value any) bool {
-	return customValueContainsNullByte(value)
+	return customValueContainsNullByte(reflect.ValueOf(value), make(map[deepCopyVisit]bool))
 }
 
-func customValueContainsNullByte(value any) bool {
-	switch v := value.(type) {
-	case string:
-		return strings.ContainsRune(v, '\x00')
-	case []any:
-		return slices.ContainsFunc(v, customValueContainsNullByte)
-	case map[string]any:
-		for key, item := range v {
-			if strings.ContainsRune(key, '\x00') || customValueContainsNullByte(item) {
-				return true
-			}
-		}
-		return false
-	default:
-		return customValueReflectContainsNullByte(value)
-	}
-}
-
-func customValueReflectContainsNullByte(value any) bool {
-	rv := reflect.ValueOf(value)
-	if !rv.IsValid() {
-		return false
-	}
-	switch rv.Kind() {
-	case reflect.Interface, reflect.Pointer:
-		if rv.IsNil() {
+func customValueContainsNullByte(rv reflect.Value, seen map[deepCopyVisit]bool) bool {
+	if visit, ok := deepCopyVisitFor(rv); ok {
+		if seen[visit] {
 			return false
 		}
-		return customValueContainsNullByte(rv.Elem().Interface())
+		seen[visit] = true
+	}
+	switch rv.Kind() {
+	case reflect.String:
+		return strings.ContainsRune(rv.String(), '\x00')
+	case reflect.Interface, reflect.Pointer:
+		return !rv.IsNil() && customValueContainsNullByte(rv.Elem(), seen)
 	case reflect.Slice, reflect.Array:
 		for i := range rv.Len() {
-			if customValueContainsNullByte(rv.Index(i).Interface()) {
+			if customValueContainsNullByte(rv.Index(i), seen) {
 				return true
 			}
 		}
-		return false
 	case reflect.Map:
-		for _, key := range rv.MapKeys() {
-			if key.Kind() == reflect.String && strings.ContainsRune(key.String(), '\x00') {
-				return true
-			}
-			if customValueContainsNullByte(rv.MapIndex(key).Interface()) {
+		iter := rv.MapRange()
+		for iter.Next() {
+			if customValueContainsNullByte(iter.Key(), seen) || customValueContainsNullByte(iter.Value(), seen) {
 				return true
 			}
 		}
-		return false
-	default:
-		return false
+	case reflect.Struct:
+		for i := range rv.NumField() {
+			field := rv.Field(i)
+			if field.CanInterface() && customValueContainsNullByte(field, seen) {
+				return true
+			}
+		}
 	}
+	return false
 }

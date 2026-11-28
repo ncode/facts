@@ -19,6 +19,8 @@ import (
 // external facts already cap themselves with externalFactCommandTimeout.
 var coreCommandTimeout = 30 * time.Second
 
+const commandPipeGrace = 250 * time.Millisecond
+
 type hostOS interface {
 	goos() string
 	run(context.Context, string, ...string) string
@@ -45,6 +47,7 @@ func (osHost) run(ctx context.Context, name string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, coreCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cmdName, args...)
+	cmd.WaitDelay = commandPipeGrace
 	cmd.Env = coreCommandEnv(os.Environ(), runtime.GOOS)
 	data, err := cmd.Output()
 	if err != nil {

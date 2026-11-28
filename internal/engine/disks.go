@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/xml"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1046,9 +1047,9 @@ type mountEntry struct {
 }
 
 type mountStat struct {
-	SizeBytes      int
-	AvailableBytes int
-	UsedBytes      int
+	SizeBytes      int64
+	AvailableBytes int64
+	UsedBytes      int64
 }
 
 func rootMountpoint(s *Session) map[string]any {
@@ -1469,26 +1470,40 @@ func parseDFP512Stats(input string) map[string]mountStat {
 			continue
 		}
 
-		sizeBlocks, err := strconv.Atoi(fields[1])
+		sizeBytes, err := parseDFP512Bytes(fields[1])
 		if err != nil {
 			continue
 		}
-		usedBlocks, err := strconv.Atoi(fields[2])
+		usedBytes, err := parseDFP512Bytes(fields[2])
 		if err != nil {
 			continue
 		}
-		availableBlocks, err := strconv.Atoi(fields[3])
+		availableBytes, err := parseDFP512Bytes(fields[3])
 		if err != nil {
 			continue
 		}
 		path := fields[len(fields)-1]
 		stats[path] = mountStat{
-			SizeBytes:      sizeBlocks * 512,
-			AvailableBytes: availableBlocks * 512,
-			UsedBytes:      usedBlocks * 512,
+			SizeBytes:      sizeBytes,
+			AvailableBytes: availableBytes,
+			UsedBytes:      usedBytes,
 		}
 	}
 	return stats
+}
+
+func parseDFP512Bytes(field string) (int64, error) {
+	blocks, err := strconv.ParseInt(field, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if blocks < math.MinInt64/512 {
+		return math.MinInt64, nil
+	}
+	if blocks < 0 {
+		return blocks * 512, nil
+	}
+	return statfsBlockBytes(uint64(blocks), 512), nil
 }
 
 func normalizeDarwinMountOption(option string) string {
@@ -1529,12 +1544,12 @@ func mountpointsFactWithSkip(entries []mountEntry, stat func(string) (mountStat,
 		mountpoint := make(map[string]any, 10)
 		if ok {
 			mountpoint["available"] = bytesToHumanReadable(stats.AvailableBytes)
-			mountpoint["available_bytes"] = stats.AvailableBytes
+			mountpoint["available_bytes"] = integerFact(stats.AvailableBytes)
 			mountpoint["capacity"] = filesystemCapacity(stats.UsedBytes, stats.AvailableBytes)
 			mountpoint["size"] = bytesToHumanReadable(stats.SizeBytes)
-			mountpoint["size_bytes"] = stats.SizeBytes
+			mountpoint["size_bytes"] = integerFact(stats.SizeBytes)
 			mountpoint["used"] = bytesToHumanReadable(stats.UsedBytes)
-			mountpoint["used_bytes"] = stats.UsedBytes
+			mountpoint["used_bytes"] = integerFact(stats.UsedBytes)
 		}
 		if entry.Device != "" {
 			mountpoint["device"] = entry.Device

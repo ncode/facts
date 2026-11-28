@@ -177,8 +177,36 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	plan, planFailures := e.planDiscovery(s, queries)
 	failures = append(failures, planFailures...)
 	diagnoseAmbientDisabledQueries(s.logger, plan.queries, plan.ambientDisabled)
+	var cache *FactCache
+	var pendingExternal []externalCacheWrite
+	if plan.useCache && len(plan.cacheTTLs) != 0 && ctx.Err() == nil {
+		cache = NewFactCache(DefaultCachePath(), plan.cacheTTLs, plan.cacheGroups, s.logger)
+	}
 
 	finish := func() (*Snapshot, error) {
+		facts = FilterDisabledFacts(facts, plan.disabledFacts)
+		if len(plan.queries) > 0 {
+			facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
+		}
+		if cache != nil && ctx.Err() == nil {
+			remaining, cached := cache.ResolveFacts(facts)
+			cached = FilterDisabledFacts(cached, plan.disabledFacts)
+			if err := cache.CacheFacts(remaining); err != nil {
+				failures = append(failures, err)
+			}
+			facts = append(remaining, cached...)
+			if len(plan.queries) > 0 {
+				facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
+			}
+			for _, write := range pendingExternal {
+				if ctx.Err() != nil {
+					break
+				}
+				if err := cache.writeExternalSource(write); err != nil {
+					failures = append(failures, err)
+				}
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 		}
@@ -191,11 +219,13 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			e.warnOnce("Recursion detected while resolving external facts; executable external facts will be skipped")
 		}
 		loader := externalFactLoader{
-			s:          s,
-			dirs:       plan.externalDirs,
-			blocked:    plan.disabledFacts,
-			mode:       plan.loaderMode,
-			includeEnv: plan.includeEnv,
+			s:           s,
+			dirs:        plan.externalDirs,
+			blocked:     plan.disabledFacts,
+			mode:        plan.loaderMode,
+			includeEnv:  plan.includeEnv,
+			cache:       cache,
+			cacheWrites: &pendingExternal,
 		}
 		loaded, err := loader.load()
 		if err != nil && plan.loaderMode == externalFactLoaderCLI {
@@ -242,25 +272,5 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	facts = CoreFacts(s, plan.disabledFacts)
 	facts = append(facts, registeredFacts...)
 	facts = append(facts, externalFacts...)
-	facts = FilterDisabledFacts(facts, plan.disabledFacts)
-
-	if len(plan.queries) > 0 {
-		facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-	}
-
-	if plan.useCache && ctx.Err() == nil {
-		cache := NewFactCache(DefaultCachePath(), plan.cacheTTLs, plan.cacheGroups, s.logger)
-		cacheFacts := FilterDisabledFacts(facts, plan.disabledFacts)
-		remaining, cached := cache.ResolveFacts(cacheFacts)
-		cached = FilterDisabledFacts(cached, plan.disabledFacts)
-		if err := cache.CacheFacts(remaining); err != nil {
-			failures = append(failures, err)
-		}
-		facts = append(remaining, cached...)
-		if len(plan.queries) > 0 {
-			facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-		}
-	}
-
 	return finish()
 }

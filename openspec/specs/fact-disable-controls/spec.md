@@ -2,7 +2,9 @@
 
 ## Purpose
 Define the all-on fact model with subtractive disabling: the disabled-set inputs (`--disable`, `FACTS_DISABLE`, config `disable`/`blocklist`), resolution-gating semantics, the `--no-block` override, and the cache interaction.
+
 ## Requirements
+
 ### Requirement: Facts are on by default and removed only by disabling
 
 Facts SHALL resolve every applicable fact by default and SHALL remove a fact only when it is named in the disabled set, with no opt-in, allowlist, or default-off tier.
@@ -99,6 +101,17 @@ The engine SHALL derive resolver gating, fact-group expansion, disabled-fact fil
 #### Scenario: Gating behavior is preserved
 
 - **WHEN** discovery runs with any disabled set
-- **THEN** resolved fact names, resolution-gating decisions, group expansion, and diagnostic bytes MUST be identical to the pre-table behavior
+- **THEN** resolved fact names, resolution-gating decisions, group expansion, and diagnostic bytes MUST follow the existing gating rules, including suppression of all descendants of a disabled ancestor
 - **AND** per-probe semantics hold: a disabled fact that shares a memoized probe with a kept fact skips only its own resolution while the shared probe still runs for the kept consumer
 - **AND** disabling `selinux` by name remains a no-op because its facts emit under `os.selinux`
+
+#### Scenario: Separately emitted dotted descendant
+
+- **WHEN** `inventory.private` is disabled and a source emits `inventory.private.label` as a separate fact alongside `inventory.public`
+- **THEN** full discovery and explicit lookup MUST omit the disabled descendant and retain the public sibling when selected
+
+#### Scenario: Returning a partial snapshot
+
+- **WHEN** discovery is cancelled after collecting a disabled fact or a map with a disabled descendant
+- **THEN** the same disabled-name filtering MUST apply to the partial snapshot as to a completed snapshot
+- **AND** cancellation MUST NOT publish a partial cache entry

@@ -608,6 +608,55 @@ func TestRun_configTTLsUseFreshCachedFact(t *testing.T) {
 	}
 }
 
+func TestRun_structuredPrecedenceAndExactCachedJSON(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"z.json": `{"sample":{"number":1,"losing_key":true}}`,
+		"a.json": `{"sample":{"number":9007199254740993},"sample.private.label":"blocked"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(config, []byte(`facts : { ttls : [ {"sample" : "1 hour"} ] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldCache := engine.DefaultCachePath
+	cacheDir := t.TempDir()
+	engine.DefaultCachePath = func() string { return cacheDir }
+	t.Cleanup(func() { engine.DefaultCachePath = oldCache })
+	for _, queries := range [][]string{nil, {"sample.number"}} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"--config", config, "--external-dir", dir, "--disable", "sample.private", "--json"}
+		if err := Run(&stdout, &stderr, append(args, queries...)); err != nil {
+			t.Fatal(err)
+		}
+		const want = "9007199254740993"
+		if len(queries) == 0 {
+			var tree map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &tree); err != nil {
+				t.Fatal(err)
+			}
+			var sample map[string]json.RawMessage
+			if err := json.Unmarshal(tree["sample"], &sample); err != nil {
+				t.Fatal(err)
+			}
+			if len(sample) != 1 || string(sample["number"]) != want || tree["sample.private.label"] != nil {
+				t.Errorf("full sample = %s, flat disabled fact = %s", tree["sample"], tree["sample.private.label"])
+			}
+		} else {
+			var selected map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &selected); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(selected["sample.number"]); got != want {
+				t.Errorf("warm query = %q, want %s", got, want)
+			}
+		}
+	}
+}
+
 func TestRun_noCacheIgnoresFreshCachedFact(t *testing.T) {
 	dir := t.TempDir()
 	factPath := filepath.Join(dir, "site.txt")
