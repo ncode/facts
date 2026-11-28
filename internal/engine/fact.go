@@ -18,6 +18,23 @@ type ResolvedFact struct {
 	source      string
 	filenameTTL bool
 	flat        bool
+	present     bool
+	rejected    bool
+	cacheHit    bool
+}
+
+func hasResolvedValue(fact ResolvedFact) bool {
+	return fact.Value != nil || fact.present || !fact.rejected && (fact.Type == "custom" || fact.Type == "external")
+}
+
+func factWinnerIndexes(facts []ResolvedFact) map[string]int {
+	winners := make(map[string]int, len(facts))
+	for i, fact := range facts {
+		if hasResolvedValue(fact) {
+			winners[fact.Name] = i
+		}
+	}
+	return winners
 }
 
 func integerFact(value int64) any {
@@ -50,22 +67,30 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 	root := make(map[string]any, len(facts))
 	rootRanks := make(map[string]int)
 	var collisions []ResolvedFact
-	winners := make(map[string]int, len(facts))
+	winners := factWinnerIndexes(facts)
+	displaced := make(map[string]bool)
 	for i, fact := range facts {
-		if fact.Value != nil {
-			winners[fact.Name] = i
+		if fact.Value != nil && winners[fact.Name] != i {
+			displaced[fact.Name] = true
 		}
 	}
 	for i, fact := range facts {
-		if fact.Value == nil || winners[fact.Name] != i {
+		if !hasResolvedValue(fact) || winners[fact.Name] != i {
 			continue
+		}
+		parts := strings.Split(fact.Name, ".")
+		rank := sourceRank(fact)
+		if fact.Value == nil && !fact.present && !displaced[fact.Name] {
+			previous, found := digValue(root, parts)
+			if !found || previous == nil || rank < rootRanks[parts[0]] {
+				// Standalone nil facts are queryable and omitted from whole-tree output.
+				continue
+			}
 		}
 		if fact.flat && !includeTypedDotted {
 			root[fact.Name] = fact.Value
 			continue
 		}
-		parts := strings.Split(fact.Name, ".")
-		rank := sourceRank(fact)
 		if len(parts) == 1 && rank > rootRanks[fact.Name] {
 			// A source can redefine the root assembled from lower-tier children.
 			root[fact.Name] = fact.Value
@@ -113,10 +138,7 @@ func ValueForQuery(fact ResolvedFact) any {
 func valueForQuery(fact ResolvedFact) (any, bool) {
 	query := fact.UserQuery
 	if query == "" || query == fact.Name {
-		if fact.Value == nil {
-			return nil, fact.Type == "custom" || fact.Type == "external"
-		}
-		return fact.Value, true
+		return fact.Value, hasResolvedValue(fact)
 	}
 	if !strings.HasPrefix(query, fact.Name+".") {
 		return digValue(fact.Value, strings.Split(query, "."))
@@ -129,7 +151,7 @@ func insert(root map[string]any, parts []string, value any) bool {
 		return false
 	}
 	if len(parts) == 1 {
-		if _, ok := root[parts[0]].(map[string]any); ok {
+		if _, ok := root[parts[0]].(map[string]any); ok && value != nil {
 			return false
 		}
 		root[parts[0]] = value

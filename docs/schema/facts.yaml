@@ -446,14 +446,17 @@ mountpoints.*.available:
   type: string
   description: The display amount of free space on the mount, such as 1.00 GiB.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.available_bytes:
   type: integer
   description: The free space on the mount, in bytes.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.capacity:
   type: string
   description: The percentage of the mount's space in use.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.device:
   type: string
   description: The device backing the mount.
@@ -470,18 +473,22 @@ mountpoints.*.size:
   type: string
   description: The display size of the mount, such as 100.00 GiB.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.size_bytes:
   type: integer
   description: The size of the mount, in bytes.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.used:
   type: string
   description: The display amount of space in use on the mount, such as 1.00 GiB.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 mountpoints.*.used_bytes:
   type: integer
   description: The space in use on the mount, in bytes.
   platforms: [linux, darwin, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 
 networking.dhcp:
   type: string

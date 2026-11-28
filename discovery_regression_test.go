@@ -17,6 +17,101 @@ import (
 	"time"
 )
 
+func TestDiscover_gatesDisabledRegisteredResolvers(t *testing.T) {
+	for _, test := range []struct {
+		name, disable string
+		wantCalls     int
+	}{
+		{"direct", "audit.node", 0},
+		{"ancestor", "audit", 0},
+		{"group", "audit_group", 0},
+		{"descendant", "audit.node.hidden", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			redirectCacheDir(t)
+			config := filepath.Join(t.TempDir(), "facts.conf")
+			contents := fmt.Appendf(nil, `facts : { disable : [%q, "packages"], ttls : [{"audit.node":"1 hour"}] }
+fact-groups : { audit_group : ["audit.node"] }`, test.disable)
+			if err := os.WriteFile(config, contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			eng, err := New(WithConfigFile(config), WithCache(), WithCacheNamespace("fixture"),
+				WithFact("audit.node", func(context.Context) (any, error) {
+					calls++
+					return map[string]any{"public": "visible", "hidden": "omitted"}, nil
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, queries := range [][]string{nil, {"audit.node"}} {
+				snap, err := eng.Discover(t.Context(), queries...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				node, err := snap.Value("audit.node")
+				if test.wantCalls == 0 {
+					if !errors.Is(err, ErrFactNotFound) {
+						t.Errorf("disabled value = %#v, %v, want missing", node, err)
+					}
+				} else if !reflect.DeepEqual(node, map[string]any{"public": "visible"}) || err != nil {
+					t.Errorf("partially disabled value = %#v, %v", node, err)
+				}
+			}
+			if test.wantCalls == 0 && calls != 0 || test.wantCalls != 0 && calls == 0 {
+				t.Errorf("callback invoked %d times, want resolution allowed = %t", calls, test.wantCalls != 0)
+			}
+		})
+	}
+}
+
+func TestDiscover_resolvedNilWinsPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "override.json"), []byte(`{"audit_override":null,"audit_parent.child":null}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(WithExternalDirs(dir),
+		WithFact("facterversion", func(context.Context) (any, error) { return nil, nil }),
+		WithFact("audit_override", func(context.Context) (any, error) {
+			return map[string]any{"child": "lower"}, nil
+		}),
+		WithFact("audit_parent", func(context.Context) (any, error) {
+			return map[string]any{"child": map[string]any{"sub": "lower"}, "peer": "retained"}, nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"facterversion", "audit_override", "audit_override.child", "audit_parent.child"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"facterversion", "audit_override"} {
+			if value, err := snap.Value(name); value != nil || err != nil {
+				t.Errorf("%s = %#v, %v, want resolved nil", name, value, err)
+			}
+			if value, err := As[*string](snap, name); value != nil || err != nil {
+				t.Errorf("As(%s) = %v, %v, want nil", name, value, err)
+			}
+			if value, ok := snap.Tree()[name]; !ok || value != nil {
+				t.Errorf("Tree()[%s] = %#v, %t, want present nil", name, value, ok)
+			}
+		}
+		if value, err := snap.Value("audit_override.child"); !errors.Is(err, ErrFactNotFound) {
+			t.Errorf("replaced child = %#v, %v, want missing", value, err)
+		}
+		if value, err := snap.Value("audit_parent.child"); value != nil || err != nil {
+			t.Errorf("dotted nil override = %#v, %v, want resolved nil", value, err)
+		}
+		if value, err := snap.Value("audit_parent.child.sub"); !errors.Is(err, ErrFactNotFound) {
+			t.Errorf("dotted overridden descendant = %#v, %v, want missing", value, err)
+		}
+		if value, err := snap.Value("audit_parent.peer"); value != "retained" || err != nil {
+			t.Errorf("dotted override sibling = %#v, %v, want retained", value, err)
+		}
+	}
+}
+
 func TestDiscover_filenameCachePreservesNumericTypes(t *testing.T) {
 	for _, test := range []struct {
 		filename string

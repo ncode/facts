@@ -46,7 +46,7 @@ func TestNamedCacheGroupMembersExpireIndependently(t *testing.T) {
 	for _, entry := range entries {
 		path := filepath.Join(members, entry.Name())
 		when := expired
-		if readJSONFile(t, path)["value"] == "saved second" {
+		if readNamedValueForTest(t, path) == "saved second" {
 			sibling, when = path, siblingTime
 		}
 		if err := os.Chtimes(path, when, when); err != nil {
@@ -250,10 +250,10 @@ func TestDiscover_prunedSubfactIsNotCached(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("named cache entries = %v, %v, want one", entries, err)
 	}
-	data := readJSONFile(t, filepath.Join(members, entries[0].Name()))
-	osFact, ok := data["value"].(map[string]any)
+	value := readNamedValueForTest(t, filepath.Join(members, entries[0].Name()))
+	osFact, ok := value.(map[string]any)
 	if !ok {
-		t.Fatalf("cached os = %#v, want object", data["value"])
+		t.Fatalf("cached os = %#v, want object", value)
 	}
 	if _, ok := osFact["release"]; ok {
 		t.Fatalf("cached os = %#v, want os.release pruned before cache write", osFact)
@@ -456,4 +456,31 @@ func readJSONFile(t *testing.T, path string) map[string]any {
 		t.Fatal(err)
 	}
 	return decoded
+}
+
+func readNamedValueForTest(t *testing.T, path string) any {
+	t.Helper()
+	origin, _ := readJSONFile(t, path)["origin"].(string)
+	value, ok := readNamedCache(path, origin, time.Hour)
+	if !ok {
+		t.Fatal("expected readable named cache entry")
+	}
+	return value
+}
+
+func TestNamedCache_refreshesEarlierUntypedEntries(t *testing.T) {
+	fc := NewFactCache(t.TempDir(), []FactTTL{{Fact: "audit_fixture", TTL: "1 hour"}}, nil, discardLog())
+	fact := ResolvedFact{Name: "audit_fixture", Value: float64(1), Type: "custom"}
+	member := fc.namedMember(fact, "fixture", false, nil)
+	if err := os.MkdirAll(filepath.Dir(member.path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFile(t, member.path, map[string]any{"version": 3, "origin": member.origin, "value": 42})
+	facts := []ResolvedFact{fact}
+	if err := fc.applyNamedCache(t.Context(), facts, "fixture", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readNamedValueForTest(t, member.path); got != float64(1) {
+		t.Errorf("refreshed cache = %T %v", got, got)
+	}
 }

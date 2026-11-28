@@ -393,6 +393,55 @@ func TestExternalFactLoader_cliModeSkipsCancelledExecutableFailures(t *testing.T
 	}
 }
 
+func TestExternalLoader_gatesCaseFoldedFilenameBeforeSourceAccess(t *testing.T) {
+	for _, source := range []struct {
+		name string
+		set  map[string]bool
+	}{
+		{"flag", DisabledUnion(Config{}, SplitDisableList("Sample.PS1"), nil)},
+		{"environment", DisabledUnion(Config{}, nil, []string{"FACTS_DISABLE=Sample.PS1"})},
+		{"config", DisabledUnion(parseConfigFields(`facts : { disable : ["Sample.PS1"] }`), nil, nil)},
+	} {
+		t.Run(source.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "Sample.PS1")
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			host := &fakeExternalFactLoaderHost{
+				goosValue: "windows",
+				runCommandFunc: func(context.Context, string, ...string) ([]byte, []byte, error) {
+					return []byte("fixture=value"), nil, nil
+				},
+				openFunc: func(string) (io.ReadCloser, error) {
+					t.Fatal("unexpected data file open")
+					return nil, nil
+				},
+			}
+			fc := NewFactCache(t.TempDir(), []FactTTL{{Fact: "Sample.PS1", TTL: "1 hour"}}, nil, discardLog())
+			loader := externalFactLoader{s: NewSessionContext(t.Context()), dirs: []string{dir}, host: host, cache: fc, blocked: source.set}
+			check := func() {
+				t.Helper()
+				facts, err := loader.load()
+				if err != nil || len(facts) != 0 || len(host.runCommandNames) != 0 {
+					t.Fatalf("disabled source returned %d facts, executed %d times, error %v", len(facts), len(host.runCommandNames), err)
+				}
+			}
+			check()
+			cachePath, _ := fc.externalSourcePath(path, source.set)
+			if err := fc.writeExternalSource(externalCacheWrite{path: cachePath,
+				facts: []ResolvedFact{{Name: "fixture", Value: "cached"}}}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			loader.blocked = nil
+			if facts, err := loader.load(); err != nil || len(facts) != 1 || len(host.runCommandNames) != 1 {
+				t.Fatalf("re-enabled source returned %d facts, executed %d times, error %v", len(facts), len(host.runCommandNames), err)
+			}
+		})
+	}
+}
+
 func TestExternalFileCache_checksSourceAndEligibility(t *testing.T) {
 	cacheDir, first, second := t.TempDir(), t.TempDir(), t.TempDir()
 	cache := NewFactCache(cacheDir, []FactTTL{{Fact: "sample.ps1", TTL: "1 hour"}}, nil, discardLog())

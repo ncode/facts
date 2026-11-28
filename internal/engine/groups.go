@@ -232,15 +232,20 @@ func FilterDisabledFacts(facts []ResolvedFact, disabled map[string]bool) []Resol
 	}
 	filtered := make([]ResolvedFact, 0, len(facts))
 	for _, fact := range facts {
-		if _, _, blocked := factHierarchyMatch(fact.Name, func(name string) (bool, bool) {
-			return true, disabled[name]
-		}); blocked {
+		if factDisabled(fact.Name, disabled) {
 			continue
 		}
 		fact.Value = pruneDisabledDescendants(fact.Name, fact.Value, disabled)
 		filtered = append(filtered, fact)
 	}
 	return filtered
+}
+
+func factDisabled(name string, disabled map[string]bool) bool {
+	_, _, blocked := factHierarchyMatch(name, func(name string) (bool, bool) {
+		return true, disabled[name]
+	})
+	return blocked
 }
 
 func pruneDisabledDescendants(name string, value any, disabled map[string]bool) any {

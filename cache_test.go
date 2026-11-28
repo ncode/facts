@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/ncode/facts/internal/app"
 	"github.com/ncode/facts/internal/engine"
 )
@@ -28,6 +30,52 @@ func redirectCacheDir(t *testing.T) string {
 	engine.DefaultCachePath = func() string { return dir }
 	t.Cleanup(func() { engine.DefaultCachePath = original })
 	return dir
+}
+
+func TestWithCache_namedHitSkipsResolverAndPreservesTypes(t *testing.T) {
+	cacheDir := redirectCacheDir(t)
+	want := map[string]any{"values": []any{int64(9007199254740993), uint64(math.MaxUint64), float64(1), int32(2), []string{"one"}}}
+	calls := 0
+	refreshErr := errors.New("unavailable")
+	eng, err := New(WithConfigFile(writeTTLConfig(t, "audit_cache")), WithCache(), WithCacheNamespace("fixture"),
+		WithFact("audit_cache", func(context.Context) (any, error) {
+			calls++
+			if calls > 1 {
+				return nil, refreshErr
+			}
+			return want, nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		snap, err := eng.Discover(t.Context(), "audit_cache")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := snap.Value("audit_cache"); !reflect.DeepEqual(got, want) || err != nil {
+			t.Errorf("cached value = %#v, %v, want %#v", got, err, want)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("warm discovery invoked the resolver, total calls %d", calls)
+	}
+	dir := filepath.Join(cacheDir, ".members")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("cache contains %d entries, %v", len(entries), err)
+	}
+	expired := time.Now().Add(-60 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, entries[0].Name()), expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "audit_cache")
+	if !errors.Is(err, refreshErr) || calls != 2 {
+		t.Errorf("expired discovery = %v, %d calls", err, calls)
+	}
+	if got, err := snap.Value("audit_cache"); !errors.Is(err, ErrFactNotFound) {
+		t.Errorf("expired value = %#v, %v", got, err)
+	}
 }
 
 // writeTTLConfig writes a config file giving group a 30-day TTL, which is what
@@ -57,7 +105,15 @@ func readOnlyNamedCacheValue(t *testing.T, cacheDir string) any {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		t.Fatal(err)
 	}
-	return data["value"]
+	payload, ok := data["value"].(string)
+	if !ok {
+		t.Fatal("expected encoded value")
+	}
+	var value any
+	if err := yaml.Unmarshal([]byte(payload), &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
 }
 
 func seedCacheFile(t *testing.T, path string, data map[string]any) {

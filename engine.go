@@ -71,6 +71,7 @@ func WithExternalDirs(dirs ...string) Option {
 
 // WithCache opts into persistent caching with facter.conf TTL semantics.
 // Use WithCacheNamespace to enable named caching of library-supplied facts.
+// Fresh named entries can skip resolver work when source precedence is known.
 func WithCache() Option {
 	return func(cfg *engine.EngineConfig) error {
 		cfg.UseCache = true
@@ -93,10 +94,11 @@ func WithCacheNamespace(id string) Option {
 }
 
 // WithFact registers a fact programmatically, fixed at construction. The
-// resolver runs once per Discover; a nil value with a nil error registers the
-// fact as resolved-to-nil, and an error counts as a partial discovery
-// failure. A registered fact overrides a core fact of the same name and is
-// overridden by external facts.
+// resolver runs at most once per Discover. A disable rule can skip it, as can
+// a fresh, eligible named cache entry when caching and a namespace are enabled.
+// A nil value with a nil error resolves to nil. An error counts as a partial
+// discovery failure. A registered fact overrides a core fact of the same name,
+// and an external fact takes precedence over a registered fact.
 func WithFact(name string, resolve func(ctx context.Context) (any, error)) Option {
 	return func(cfg *engine.EngineConfig) error {
 		cfg.Facts = append(cfg.Facts, engine.ProgrammaticFact{Name: name, Resolve: resolve})

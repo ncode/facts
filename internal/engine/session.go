@@ -282,7 +282,51 @@ func (s *Session) glob(pattern string) ([]string, error) {
 }
 
 func (s *Session) statMountpoint(path string) (mountStat, bool) {
-	return s.host.statMountpoint(path)
+	return s.statMountpointContext(s.ctx, path)
+}
+
+func (s *Session) statMountpointContext(ctx context.Context, path string) (mountStat, bool) {
+	type result struct {
+		stats mountStat
+		ok    bool
+	}
+	got, completed := boundedMountProbe(ctx, func() result {
+		stats, ok := s.host.statMountpoint(path)
+		return result{stats, ok}
+	})
+	return got.stats, completed && got.ok
+}
+
+const mountProbeTimeout = 200 * time.Millisecond
+const mountCollectionTimeout = 2 * time.Second
+
+// A blocked native call keeps its slot until the kernel returns.
+var mountProbeSlots = make(chan struct{}, 4)
+
+func boundedMountProbe[T any](parent context.Context, probe func() T) (T, bool) {
+	var zero T
+	ctx, cancel := context.WithTimeout(parent, mountProbeTimeout)
+	defer cancel()
+	select {
+	case mountProbeSlots <- struct{}{}:
+	case <-ctx.Done():
+		return zero, false
+	}
+	if ctx.Err() != nil {
+		<-mountProbeSlots
+		return zero, false
+	}
+	done := make(chan T, 1)
+	go func() {
+		defer func() { <-mountProbeSlots }()
+		done <- probe()
+	}()
+	select {
+	case value := <-done:
+		return value, ctx.Err() == nil
+	case <-ctx.Done():
+		return zero, false
+	}
 }
 
 func (s *Session) getenv(name string) string {

@@ -143,7 +143,7 @@ func TestYAMLScalarFormatsInlineValues(t *testing.T) {
 		value any
 		want  string
 	}{
-		{name: "nil", value: nil, want: `""`},
+		{name: "nil", value: nil, want: "null"},
 		{name: "boolean string", value: "true", want: "'true'"},
 		{name: "plain string", value: "host-example", want: "host-example"},
 		{name: "quoted string", value: "needs space", want: `"needs space"`},
@@ -419,7 +419,7 @@ func TestFormatYAML_userQueriesRenderMapsNilWindowsPathIPv6AndScalarQuoting(t *t
 	}
 
 	got := FormatYAML(NewProjection(facts, false))
-	want := "empty: \"null\"\nenabled: 'true'\nnetworking:\n  ip6: \"::1\"\n  maybe: \"\"\npath: \"C:\\\\Program Files\\\\Puppet Labs\\\\Puppet\\\\bin\"\nroles:\n- web\n- db\nunder: \"x_y\"\n"
+	want := "empty: \"null\"\nenabled: 'true'\nnetworking:\n  ip6: \"::1\"\n  maybe: null\npath: \"C:\\\\Program Files\\\\Puppet Labs\\\\Puppet\\\\bin\"\nroles:\n- web\n- db\nunder: \"x_y\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
 	}

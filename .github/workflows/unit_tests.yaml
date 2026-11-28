@@ -8,6 +8,12 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
+    inputs:
+      commit:
+        description: Exact commit to validate before release
+        required: true
+        type: string
 
 env:
   CI: true
@@ -42,6 +48,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -79,6 +87,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       # Blocking release gate: GitHub Actions has no native FreeBSD runner, so
       # this boots a FreeBSD VM on the Linux runner, runs the root package
@@ -120,6 +130,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Test and smoke in OpenBSD VM
         uses: vmactions/openbsd-vm@v1
@@ -151,6 +163,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Test and smoke in NetBSD VM
         uses: vmactions/netbsd-vm@v1
@@ -183,6 +197,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Test and smoke in DragonFly BSD VM
         uses: vmactions/dragonflybsd-vm@v1
@@ -215,6 +231,8 @@ jobs:
     steps:
       - name: Checkout current PR
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Test and smoke in OmniOS VM
         uses: vmactions/omnios-vm@v1
@@ -244,3 +262,28 @@ jobs:
             go test -timeout 25m . ./internal/engine ./internal/app ./tests/acceptance
             go build -o /tmp/facts ./cmd/facts
             sh tools/illumos-release-gate.sh /tmp/facts
+
+  release_gate:
+    name: Require successful native platform checks
+    if: ${{ always() && inputs.commit != '' }}
+    needs: [go_tests, freebsd_tests, openbsd_tests, netbsd_tests, dragonfly_tests, omnios_tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require success from every native job
+        env:
+          NATIVE_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          required = {"go_tests", "freebsd_tests", "openbsd_tests",
+                      "netbsd_tests", "dragonfly_tests", "omnios_tests"}
+          results = json.loads(os.environ["NATIVE_RESULTS"])
+          incomplete = sorted(job for job in required
+                              if results.get(job, {}).get("result") != "success")
+          if incomplete:
+              sys.exit("Native release checks incomplete: " + ", ".join(incomplete))
+          PY

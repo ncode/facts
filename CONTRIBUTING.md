@@ -125,6 +125,15 @@ The amd64 lab smoke targets are configured only through wrapper variables:
 tracked `tools/plan9-release-gate.rc` and must not add private lab details to
 the repository.
 
+## Release commit validation
+
+The release workflow resolves a single commit, runs the native test workflow
+against it, and builds the release archives from that same commit. The archives
+and checksums are attached only after the native jobs pass. The tap update
+follows successful attachment. To retry a failed or cancelled validation,
+rerun the release workflow for the same tag after resolving the failing check.
+A manually dispatched run builds and uploads workflow artifacts for validation.
+
 ## The change workflow
 
 Behavior changes go through OpenSpec. A change lives under

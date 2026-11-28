@@ -363,8 +363,7 @@ func TestEngineDiscoverUsesCachedValueForConfiguredFacts(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("named cache entries = %v, %v", entries, err)
 	}
-	data := readJSONFile(t, filepath.Join(members, entries[0].Name()))
-	if got := data["value"]; got != "cached" {
+	if got := readNamedValueForTest(t, filepath.Join(members, entries[0].Name())); got != "cached" {
 		t.Fatalf("cached cache_probe = %#v, want cached", got)
 	}
 

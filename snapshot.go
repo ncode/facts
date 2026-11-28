@@ -48,9 +48,10 @@ func (s *Snapshot) All() iter.Seq2[string, any] {
 // As decodes the canonical-tree subtree selected by query into T, reading
 // only from the resolved Snapshot — it never resolves facts itself. It works
 // uniformly for core, custom, and external facts, whatever source won
-// precedence. A shape mismatch between the subtree and T returns a non-nil
-// error and the zero T — never a partially decoded value. A missing fact
-// returns an error satisfying errors.Is(err, ErrFactNotFound).
+// precedence. A shape mismatch, including explicit null for a non-nullable
+// destination, returns an error and the zero T. Numbers decoded into dynamic
+// interface values are json.Number. A missing fact returns an error satisfying
+// errors.Is(err, ErrFactNotFound).
 func As[T any](s *Snapshot, query string) (T, error) {
 	var zero T
 	value, err := s.Value(query)
@@ -65,7 +66,13 @@ func As[T any](s *Snapshot, query string) (T, error) {
 	if err != nil {
 		return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
 	}
+	if bytes.Contains(encoded, []byte("null")) {
+		if err := validateDecodeNulls(encoded, reflect.TypeFor[T]()); err != nil {
+			return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
 	var out T
 	if err := decoder.Decode(&out); err != nil {
 		return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)

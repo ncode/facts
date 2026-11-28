@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/xml"
 	"math"
 	"path/filepath"
@@ -1071,10 +1072,18 @@ func rootMountpoint(s *Session) map[string]any {
 	if len(entries) == 0 {
 		entries = []mountEntry{{Path: "/"}}
 	}
-	if goos == "darwin" {
-		return darwinMountpointsFact(entries, s.statMountpoint)
+	ctx, cancel := context.WithTimeout(s.Context(), mountCollectionTimeout)
+	defer cancel()
+	if host, ok := s.host.(interface{ cachedMountpointStats() map[string]mountStat }); ok {
+		cached, _ := boundedMountProbe(ctx, host.cachedMountpointStats)
+		return mountpointsFact(entries, func(path string) (mountStat, bool) {
+			stats, ok := cached[path]
+			return stats, ok
+		})
 	}
-	return mountpointsFact(entries, s.statMountpoint)
+	return mountpointsFact(entries, func(path string) (mountStat, bool) {
+		return s.statMountpointContext(ctx, path)
+	})
 }
 
 func currentOpenBSDMountpoints(s *Session) map[string]any {
@@ -1425,24 +1434,6 @@ func parseIllumosMountEntries(input string) []mountEntry {
 	return entries
 }
 
-func darwinMountpointsFact(entries []mountEntry, stat func(string) (mountStat, bool)) map[string]any {
-	missingStats := make(map[string]bool)
-	mountpoints := mountpointsFactWithSkip(entries, func(path string) (mountStat, bool) {
-		stats, ok := stat(path)
-		if !ok {
-			missingStats[path] = true
-			return mountStat{}, true
-		}
-		return stats, true
-	}, skipMountEntry)
-	for path := range missingStats {
-		if mountpoint, ok := mountpoints[path].(map[string]any); ok {
-			mountpoint["capacity"] = "100%"
-		}
-	}
-	return mountpoints
-}
-
 func parseOpenBSDMountEntries(input string) []mountEntry {
 	entries := make([]mountEntry, 0, strings.Count(input, "\n"))
 	for line := range strings.SplitSeq(input, "\n") {
@@ -1531,13 +1522,9 @@ func unescapeMountField(value string) string {
 }
 
 func mountpointsFact(entries []mountEntry, stat func(string) (mountStat, bool)) map[string]any {
-	return mountpointsFactWithSkip(entries, stat, skipMountEntry)
-}
-
-func mountpointsFactWithSkip(entries []mountEntry, stat func(string) (mountStat, bool), skip func(mountEntry) bool) map[string]any {
 	mountpoints := make(map[string]any, len(entries))
 	for _, entry := range entries {
-		if skip(entry) {
+		if skipMountEntry(entry) {
 			continue
 		}
 		stats, ok := stat(entry.Path)
@@ -1684,6 +1671,9 @@ func disksCoreFacts(s *Session) []ResolvedFact {
 		mountEntries = currentMountEntries(s)
 	}
 	mountpoints := rootMountpoint(s)
+	if s.Context().Err() != nil {
+		return append(mountpointsFacts(mountpoints), disksFacts(disks)...)
+	}
 	var facts []ResolvedFact
 	facts = append(facts, mountpointsFacts(mountpoints)...)
 	facts = append(facts, currentZFSFacts(goos, s.commandOutput)...)

@@ -253,9 +253,33 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	}
 
 	var registeredFacts []ResolvedFact
+	var registeredCounts map[string]int
+	var namedPolicy []string
+	if cache != nil {
+		namedPolicy = cacheDisablePolicy(plan.disabledFacts)
+	}
+	if cache != nil && e.cfg.CacheNamespace != "" {
+		registeredCounts = make(map[string]int, len(e.cfg.Facts))
+		for _, fact := range e.cfg.Facts {
+			registeredCounts[fact.Name]++
+		}
+	}
 	for _, fact := range e.cfg.Facts {
 		if ctx.Err() != nil {
 			break
+		}
+		if factDisabled(fact.Name, plan.disabledFacts) {
+			continue
+		}
+		resolvedFact := ResolvedFact{Name: fact.Name, Type: "custom"}
+		if fact.Resolve != nil && registeredCounts[fact.Name] == 1 && len(failures) == 0 &&
+			!hasOverlappingFact(fact.Name, externalFacts, plan.disabledFacts) {
+			member := cache.namedMember(resolvedFact, e.cfg.CacheNamespace, e.cfg.CLICompat, namedPolicy)
+			if value, ok := member.read(); ok && value != nil {
+				resolvedFact.Value, resolvedFact.cacheHit = value, true
+				registeredFacts = append(registeredFacts, resolvedFact)
+				continue
+			}
 		}
 		var value any
 		if fact.Resolve != nil {
@@ -268,17 +292,39 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			if CustomValueContainsNullByte(value) {
 				s.warn("custom fact value contains a null byte reference")
 				value = nil
+				resolvedFact.rejected = true
 			}
 		}
-		registeredFacts = append(registeredFacts, ResolvedFact{Name: fact.Name, Value: value, Type: "custom"})
+		resolvedFact.Value = value
+		registeredFacts = append(registeredFacts, resolvedFact)
 	}
 	if ctx.Err() != nil {
 		facts = append(registeredFacts, externalFacts...)
 		return finish()
 	}
 
-	facts = CoreFacts(s, plan.disabledFacts)
+	var cachedCore func(string) (any, bool)
+	if cache != nil && len(failures) == 0 {
+		cachedCore = func(name string) (any, bool) {
+			if hasOverlappingFact(name, externalFacts, plan.disabledFacts) ||
+				hasOverlappingFact(name, registeredFacts, plan.disabledFacts) {
+				return nil, false
+			}
+			return cache.namedMember(ResolvedFact{Name: name}, e.cfg.CacheNamespace, e.cfg.CLICompat, namedPolicy).read()
+		}
+	}
+	facts = buildPlannedCoreFacts(s, plan.disabledFacts, coreQueryRoots(plan.queries), cachedCore)
 	facts = append(facts, registeredFacts...)
 	facts = append(facts, externalFacts...)
 	return finish()
+}
+
+func hasOverlappingFact(name string, facts []ResolvedFact, disabled map[string]bool) bool {
+	for _, fact := range facts {
+		if (factHierarchyCovers(fact.Name, name) || factHierarchyCovers(name, fact.Name)) &&
+			hasResolvedValue(fact) && !factDisabled(fact.Name, disabled) {
+			return true
+		}
+	}
+	return false
 }

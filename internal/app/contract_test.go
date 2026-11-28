@@ -12,10 +12,13 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Legacy aliases are removed entirely: an explicitly queried alias behaves
@@ -99,6 +102,88 @@ func TestRun_strictQueriedNilExternalFactIsMissing(t *testing.T) {
 	}
 	if got, want := stderr.String(), "ERROR Facts - fact \"nil_fact\" does not exist.\n"; got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRun_nilExternalOverrideUsesStrictMissingContract(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"a.json": `{"audit_override":null}`,
+		"b.json": `{"audit_override":{"child":"lower"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range [][]string{nil, {"--force-dot-resolution"}} {
+		args := append([]string{"--external-dir", dir, "--no-cache", "--json", "--disable", "packages"}, mode...)
+		var stdout, stderr bytes.Buffer
+		if err := Run(&stdout, &stderr, args); err != nil {
+			t.Fatal(err)
+		}
+		var full map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &full); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := full["audit_override"]; ok {
+			t.Error("full output should omit the nil winner")
+		}
+		stdout.Reset()
+		stderr.Reset()
+		err := Run(&stdout, &stderr, append(args, "--strict", "audit_override", "audit_override.child"))
+		if status, ok := err.(ExitStatus); !ok || status.Code() != 1 || !strings.Contains(stderr.String(), "audit_override.child") {
+			t.Errorf("strict status = %v and diagnostic = %q", err, stderr.String())
+		}
+		var selected map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &selected); err != nil {
+			t.Fatal(err)
+		}
+		if len(selected) != 2 || selected["audit_override"] != nil || selected["audit_override.child"] != nil {
+			t.Errorf("strict selected values = %#v", selected)
+		}
+	}
+}
+
+func TestRun_machineFormatsPreserveEmptyCollectionsAndNullSlots(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"audit_shapes":{"empty_map":{},"empty_list":[],"2026-01-01":"date key","items":["masked",null,"kept"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "shapes.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--external-dir", dir, "--no-cache", "--disable", "packages,audit_shapes.items.0"}
+	for _, queries := range [][]string{nil, {"audit_shapes"}, {"audit_shapes", "facterversion"}} {
+		t.Run(fmt.Sprint(queries), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if err := Run(&stdout, &stderr, append(append([]string{"--yaml"}, args...), queries...)); err != nil {
+				t.Fatal(err)
+			}
+			var output map[string]any
+			if err := yaml.Unmarshal(stdout.Bytes(), &output); err != nil {
+				t.Fatal(err)
+			}
+			shape, ok := output["audit_shapes"].(map[string]any)
+			if !ok || shape["2026-01-01"] != "date key" {
+				t.Fatalf("YAML shape = %#v", output["audit_shapes"])
+			}
+			if v, ok := shape["empty_map"].(map[string]any); !ok || len(v) != 0 {
+				t.Errorf("YAML empty map = %#v", shape["empty_map"])
+			}
+			if v, ok := shape["empty_list"].([]any); !ok || len(v) != 0 {
+				t.Errorf("YAML empty list = %#v", shape["empty_list"])
+			}
+			if v, ok := shape["items"].([]any); !ok || len(v) != 3 || v[0] != nil || v[1] != nil || v[2] != "kept" {
+				t.Errorf("YAML items = %#v", shape["items"])
+			}
+			stdout.Reset()
+			if err := Run(&stdout, &stderr, append(append([]string{"--hocon"}, args...), queries...)); err != nil {
+				t.Fatal(err)
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "empty_map={") || !strings.Contains(out, "empty_list=[]") ||
+				!strings.Contains(out, `items=[null,null,"kept"]`) {
+				t.Error("HOCON did not preserve empty collections and null positions")
+			}
+		})
 	}
 }
 

@@ -2103,28 +2103,21 @@ func TestCurrentBSDAndIllumosMountpointsFallbackToRootStatWhenMountOutputMissing
 	}
 }
 
-func TestDarwinMountpointsFactUsesZeroDefaultsWhenStatFails(t *testing.T) {
+func TestMountpointsFactRetainsIdentityWhenStatFails(t *testing.T) {
 	entries := []mountEntry{{Device: "/dev/root", Path: "/", Filesystem: "ext4", Options: []string{"rw", "noatime"}}}
 	stats := func(string) (mountStat, bool) { return mountStat{}, false }
 
-	got := darwinMountpointsFact(entries, stats)
+	got := mountpointsFact(entries, stats)
 	want := map[string]any{
 		"/": map[string]any{
-			"available":       "0 bytes",
-			"available_bytes": 0,
-			"capacity":        "100%",
-			"device":          "/dev/root",
-			"filesystem":      "ext4",
-			"options":         []string{"rw", "noatime"},
-			"size":            "0 bytes",
-			"size_bytes":      0,
-			"used":            "0 bytes",
-			"used_bytes":      0,
+			"device":     "/dev/root",
+			"filesystem": "ext4",
+			"options":    []string{"rw", "noatime"},
 		},
 	}
 
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("darwinMountpointsFact() = %#v, want %#v", got, want)
+		t.Fatalf("mountpointsFact() = %#v, want %#v", got, want)
 	}
 }
 

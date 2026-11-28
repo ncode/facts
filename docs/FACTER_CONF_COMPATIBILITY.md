@@ -41,12 +41,13 @@ names win when both are present; semantics are identical for both tiers.
 
   A filename TTL controls freshness for all facts from that file. A zero
   filename TTL disables persistence for that source. Each named cache member
-  expires independently. The longest matching fact
-  prefix wins. At equal specificity a direct TTL wins over a group TTL, and
-  remaining ties use ascending group-name order. Upgrading rebuilds older
-  grouped entries and filename entries from the previous numeric encoding.
-  Go applications can opt in to named caching for their registered and
-  external facts with `WithCache()` and `WithCacheNamespace(id)`.
+  expires independently. The longest matching fact prefix wins. At equal
+  specificity a direct TTL wins over a group TTL, and remaining ties use
+  ascending group-name order. Upgrades rebuild named entries written before
+  the type-preserving encoding and filename entries from the older numeric
+  encoding. Go applications enable named caching for registered and external
+  facts with `WithCache()` and `WithCacheNamespace(id)`. A fresh entry can skip
+  a registered resolver once its source is established as the winner.
 
 ## The pinned facter.conf parsing subset
 

@@ -128,6 +128,18 @@ func encodeExternalCacheValue(value any) (*yaml.Node, error) {
 		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!uint64", Value: strconv.FormatUint(v, 10)}
 	case float64:
 		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!float64", Value: strconv.FormatFloat(v, 'g', -1, 64)}
+	case int8, int16, int32, uint, uint8, uint16, uint32, float32:
+		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!" + reflect.TypeOf(v).Name(), Value: fmt.Sprint(v)}
+	case []string:
+		if err := node.Encode(v); err != nil {
+			return nil, err
+		}
+		node.Tag = "!strings"
+	case []int:
+		if err := node.Encode(v); err != nil {
+			return nil, err
+		}
+		node.Tag = "!ints"
 	case []any:
 		node.Kind, node.Tag = yaml.SequenceNode, "!!seq"
 		for _, item := range v {
@@ -171,12 +183,46 @@ func decodeExternalCacheValue(node *yaml.Node) (any, error) {
 			return strconv.ParseUint(node.Value, 10, 64)
 		case "!float64":
 			return strconv.ParseFloat(node.Value, 64)
+		case "!float32":
+			value, err := strconv.ParseFloat(node.Value, 32)
+			return float32(value), err
+		case "!int8":
+			value, err := strconv.ParseInt(node.Value, 10, 8)
+			return int8(value), err
+		case "!int16":
+			value, err := strconv.ParseInt(node.Value, 10, 16)
+			return int16(value), err
+		case "!int32":
+			value, err := strconv.ParseInt(node.Value, 10, 32)
+			return int32(value), err
+		case "!uint":
+			value, err := strconv.ParseUint(node.Value, 10, strconv.IntSize)
+			return uint(value), err
+		case "!uint8":
+			value, err := strconv.ParseUint(node.Value, 10, 8)
+			return uint8(value), err
+		case "!uint16":
+			value, err := strconv.ParseUint(node.Value, 10, 16)
+			return uint16(value), err
+		case "!uint32":
+			value, err := strconv.ParseUint(node.Value, 10, 32)
+			return uint32(value), err
 		default:
 			var value any
 			err := node.Decode(&value)
 			return value, err
 		}
 	case yaml.SequenceNode:
+		switch node.Tag {
+		case "!strings":
+			var values []string
+			err := node.Decode(&values)
+			return values, err
+		case "!ints":
+			var values []int
+			err := node.Decode(&values)
+			return values, err
+		}
 		list := make([]any, len(node.Content))
 		for i, child := range node.Content {
 			value, err := decodeExternalCacheValue(child)

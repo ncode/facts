@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -149,7 +150,15 @@ func (p *Projection) Shape() OutputShape {
 
 // FullTree returns the canonical tree for ShapeFullTree rendering.
 func (p *Projection) FullTree() map[string]any {
-	return p.Collection()
+	tree := p.Collection()
+	for _, value := range tree {
+		if value == nil {
+			presentation := maps.Clone(tree)
+			maps.DeleteFunc(presentation, func(_ string, value any) bool { return value == nil })
+			return presentation
+		}
+	}
+	return tree
 }
 
 // SingleQueryValue returns the lone selected query's value for ShapeSingleQuery
@@ -162,6 +171,25 @@ func (p *Projection) SingleQueryValue() any {
 // rendering.
 func (p *Projection) MultiQueryValues() map[string]any {
 	return factsForQueries(p.facts)
+}
+
+// A nil top-level fact uses the CLI's historical query placeholder.
+type queryPlaceholder struct{}
+
+func textQueryValue(fact ResolvedFact) any {
+	value, found := valueForQuery(fact)
+	if !found || fact.Value == nil {
+		return queryPlaceholder{}
+	}
+	return value
+}
+
+func (p *Projection) textQueryValues() map[string]any {
+	values := make(map[string]any, len(p.facts))
+	for _, fact := range p.facts {
+		values[fact.UserQuery] = textQueryValue(fact)
+	}
+	return values
 }
 
 func uniqueQueries(facts []ResolvedFact) []string {
@@ -235,7 +263,7 @@ func missingFact(query string) ResolvedFact {
 // only for query forms that have no ordinary resolved path.
 func findFactIn(facts []ResolvedFact, collection map[string]any, query string) ResolvedFact {
 	if value, ok := collection[query]; ok {
-		return ResolvedFact{Name: query, UserQuery: query, Value: value, flat: strings.Contains(query, ".")}
+		return ResolvedFact{Name: query, UserQuery: query, Value: value, flat: strings.Contains(query, "."), present: value == nil}
 	}
 	root, tail, nested := strings.Cut(query, ".")
 	if value, ok := collection[root]; nested && ok {

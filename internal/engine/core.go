@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,11 +58,48 @@ func disabledFingerprint(disabled map[string]bool) string {
 // the composition order does not affect the resolved output; it mirrors the
 // historical assembly order for reviewability.
 func buildCoreFacts(s *Session, disabled map[string]bool) []ResolvedFact {
+	return buildPlannedCoreFacts(s, disabled, nil, nil)
+}
+
+func coreQueryRoots(queries []string) map[string]bool {
+	if len(queries) == 0 {
+		return nil
+	}
+	known := make(map[string]bool)
+	for _, descriptor := range coreFactDescriptors {
+		for _, root := range descriptor.emittedRoots {
+			known[root] = true
+		}
+	}
+	roots := make(map[string]bool, len(queries))
+	for _, query := range queries {
+		root, _, _ := strings.Cut(strings.ToLower(query), ".")
+		if !known[root] || strings.Contains(query, "*") {
+			return nil
+		}
+		roots[root] = true
+	}
+	return roots
+}
+
+func buildPlannedCoreFacts(s *Session, disabled, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
 	build := newCoreFactBuild(s)
 	facts := make([]ResolvedFact, 0)
 	for _, descriptor := range coreFactDescriptors {
+		if s.Context().Err() != nil {
+			break
+		}
+		if roots != nil && !slices.ContainsFunc(descriptor.emittedRoots, func(root string) bool { return roots[root] }) {
+			continue
+		}
 		if descriptor.class == coreFactStandalone && disabled[descriptor.root] {
 			continue
+		}
+		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {
+			if value, ok := cached(descriptor.root); ok && value != nil {
+				facts = append(facts, ResolvedFact{Name: descriptor.root, Value: value, cacheHit: true})
+				continue
+			}
 		}
 		facts = append(facts, descriptor.assemble(build)...)
 	}

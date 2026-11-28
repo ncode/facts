@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -11,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,12 +19,44 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const namedCacheVersion = 3
+const namedCacheVersion = 4
 
 type namedCacheEntry struct {
-	Version int             `json:"version"`
-	Origin  string          `json:"origin"`
-	Value   json.RawMessage `json:"value"`
+	Version int    `json:"version"`
+	Origin  string `json:"origin"`
+	Value   string `json:"value"`
+}
+
+type namedCacheMember struct {
+	path, origin string
+	ttl          time.Duration
+}
+
+func (fc *FactCache) namedMember(fact ResolvedFact, namespace string, cli bool, policy []string) namedCacheMember {
+	if fc == nil || fc.dir == "" {
+		return namedCacheMember{}
+	}
+	group, ttl, ok := fc.cacheGroupForFact(fact.Name)
+	if !ok || ttl <= 0 {
+		return namedCacheMember{}
+	}
+	if !safeCacheGroupName(group) {
+		fc.logger().Warn(fmt.Sprintf("Ignoring unsafe cache group name %q", group))
+		return namedCacheMember{}
+	}
+	origin, ok := namedCacheOrigin(fact, namespace, cli)
+	if !ok {
+		return namedCacheMember{}
+	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", group, fact.Name, origin, policy))
+	return namedCacheMember{filepath.Join(fc.dir, ".members", fmt.Sprintf("%x", key)), origin, ttl}
+}
+
+func (m namedCacheMember) read() (any, bool) {
+	if m.path == "" {
+		return nil, false
+	}
+	return readNamedCache(m.path, m.origin, m.ttl)
 }
 
 // applyNamedCache substitutes eligible cache hits in place so source ordering
@@ -33,46 +65,25 @@ func (fc *FactCache) applyNamedCache(ctx context.Context, facts []ResolvedFact, 
 	if fc == nil || fc.dir == "" || len(fc.ttls) == 0 {
 		return nil
 	}
-	winners := make(map[string]int, len(facts))
-	for i, fact := range facts {
-		if fact.Value != nil {
-			winners[fact.Name] = i
-		}
-	}
-	directory := filepath.Join(fc.dir, ".members")
+	winners := factWinnerIndexes(facts)
 	policy := cacheDisablePolicy(disabled)
 	var failures []error
 	for i, fact := range facts {
 		if ctx.Err() != nil {
 			break
 		}
-		if fact.Value == nil || winners[fact.Name] != i {
+		if fact.Value == nil || fact.cacheHit || winners[fact.Name] != i {
 			continue
 		}
-		group, ttl, ok := fc.cacheGroupForFact(fact.Name)
-		if !ok || ttl <= 0 {
+		member := fc.namedMember(fact, namespace, cli, policy)
+		if member.path == "" {
 			continue
 		}
-		if !safeCacheGroupName(group) {
-			fc.logger().Warn(fmt.Sprintf("Ignoring unsafe cache group name %q", group))
-			continue
-		}
-		origin, ok := namedCacheOrigin(fact, namespace, cli)
-		if !ok {
-			continue
-		}
-		key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q", group, fact.Name, origin, policy))
-		path := filepath.Join(directory, fmt.Sprintf("%x", key))
-		external := fact.Type == "external"
-		if value, ok := readNamedCache(path, origin, ttl, external); ok && value != nil {
+		if value, ok := member.read(); ok && value != nil {
 			facts[i].Value = value
 			continue
 		}
-		if err := fc.writeNamedCache(path, origin, fact.Value, external); err != nil {
-			var unsupported *json.UnsupportedTypeError
-			if errors.As(err, &unsupported) {
-				continue
-			}
+		if err := fc.writeNamedCache(member, fact.Value); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -87,6 +98,9 @@ func namedCacheOrigin(fact ResolvedFact, namespace string, cli bool) (string, bo
 	switch fact.Type {
 	case "", "core":
 		scope = "core"
+		if fact.Name == "facterversion" {
+			scope += ":" + Version
+		}
 	case "custom", "external":
 		switch {
 		case cli:
@@ -103,7 +117,7 @@ func namedCacheOrigin(fact ResolvedFact, namespace string, cli bool) (string, bo
 	return fmt.Sprintf("%x", key), true
 }
 
-func readNamedCache(path, origin string, ttl time.Duration, external bool) (any, bool) {
+func readNamedCache(path, origin string, ttl time.Duration) (any, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, false
@@ -115,56 +129,86 @@ func readNamedCache(path, origin string, ttl time.Duration, external bool) (any,
 	}
 	decoder := json.NewDecoder(file)
 	var entry namedCacheEntry
-	if err := decoder.Decode(&entry); err != nil || entry.Version != namedCacheVersion || entry.Origin != origin || entry.Value == nil {
+	if err := decoder.Decode(&entry); err != nil || entry.Version != namedCacheVersion || entry.Origin != origin || entry.Value == "" {
 		return nil, false
 	}
 	var trailing any
 	if decoder.Decode(&trailing) != io.EOF {
 		return nil, false
 	}
-	if external {
-		var data string
-		var document yaml.Node
-		if json.Unmarshal(entry.Value, &data) != nil || yaml.Unmarshal([]byte(data), &document) != nil || len(document.Content) != 1 {
-			return nil, false
-		}
-		value, err := decodeExternalCacheValue(document.Content[0])
-		return value, err == nil && !CustomValueContainsNullByte(value)
-	}
-	value, err := decodeCacheData(entry.Value)
-	if err != nil {
+	var document yaml.Node
+	if yaml.Unmarshal([]byte(entry.Value), &document) != nil || len(document.Content) != 1 {
 		return nil, false
 	}
-	return cacheValue(value), true
+	value, err := decodeExternalCacheValue(document.Content[0])
+	return value, err == nil && !CustomValueContainsNullByte(value)
 }
 
-func (fc *FactCache) writeNamedCache(path, origin string, value any, external bool) error {
-	if external {
-		node, err := encodeExternalCacheValue(value)
-		if err != nil {
-			return err
-		}
-		data, err := yaml.Marshal(node)
-		if err != nil {
-			return err
-		}
-		value = string(data)
+func (fc *FactCache) writeNamedCache(member namedCacheMember, value any) error {
+	if supported, err := namedValueSupported(value, make(map[deepCopyVisit]bool)); !supported || err != nil {
+		return err
 	}
-	raw, err := json.Marshal(value)
+	node, err := encodeExternalCacheValue(value)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(namedCacheEntry{Version: namedCacheVersion, Origin: origin, Value: raw})
+	decoded, err := decodeExternalCacheValue(node)
+	if err != nil || !reflect.DeepEqual(value, decoded) {
+		return nil
+	}
+	raw, err := yaml.Marshal(node)
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-		err = cacheWriteFile(path, data, 0o600)
+	data, err := json.Marshal(namedCacheEntry{Version: namedCacheVersion, Origin: member.origin, Value: string(raw)})
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(member.path), 0o755); err == nil {
+		err = cacheWriteFile(member.path, data, 0o600)
 	}
 	if warnCacheWriteFailure(err, fc.logger()) {
 		return nil
 	}
 	return err
+}
+
+func namedValueSupported(value any, active map[deepCopyVisit]bool) (bool, error) {
+	rv := reflect.ValueOf(value)
+	if visit, ok := deepCopyVisitFor(rv); ok {
+		if active[visit] {
+			return false, &json.UnsupportedValueError{Value: rv, Str: "cyclic named cache value"}
+		}
+		active[visit] = true
+		defer delete(active, visit)
+	}
+	supported := true
+	switch value.(type) {
+	case nil, string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, []string, []int, time.Time:
+		return true, nil
+	case []any:
+		for i := range rv.Len() {
+			ok, err := namedValueSupported(rv.Index(i).Interface(), active)
+			if err != nil {
+				return false, err
+			}
+			supported = supported && ok
+		}
+	case map[string]any, map[any]any:
+		items := rv.MapRange()
+		for items.Next() {
+			for _, part := range []reflect.Value{items.Key(), items.Value()} {
+				ok, err := namedValueSupported(part.Interface(), active)
+				if err != nil {
+					return false, err
+				}
+				supported = supported && ok
+			}
+		}
+	default:
+		return false, nil
+	}
+	return supported, nil
 }
 
 var cacheWriteFile = writeCacheFile
@@ -290,46 +334,6 @@ func (fc *FactCache) cacheGroupForFact(name string) (string, time.Duration, bool
 
 func factMatchesPrefix(name, prefix string) bool {
 	return name == prefix || strings.HasPrefix(name, prefix+".")
-}
-
-func decodeCacheData(data []byte) (any, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return nil, err
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, errors.New("unexpected data after cache object")
-	}
-	return decoded, nil
-}
-
-func cacheValue(value any) any {
-	switch v := value.(type) {
-	case json.Number:
-		if n, err := v.Int64(); err == nil {
-			return integerFact(n)
-		}
-		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
-			return n
-		}
-		if strings.ContainsAny(v.String(), ".eE") {
-			if n, err := v.Float64(); err == nil {
-				return n
-			}
-		}
-	case map[string]any:
-		for name, child := range v {
-			v[name] = cacheValue(child)
-		}
-	case []any:
-		for i, child := range v {
-			v[i] = cacheValue(child)
-		}
-	}
-	return value
 }
 
 func safeCacheGroupName(name string) bool {

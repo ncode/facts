@@ -53,7 +53,7 @@ func FormatJSON(projection *Projection) (string, error) {
 
 // FormatYAML renders a Projection using Facter's YAML presentation contract.
 func FormatYAML(projection *Projection) string {
-	value := any(projection.MultiQueryValues())
+	value := any(projection.textQueryValues())
 	if projection.Shape() == ShapeFullTree {
 		value = projection.FullTree()
 	}
@@ -72,9 +72,9 @@ func FormatHOCON(projection *Projection) string {
 	case ShapeFullTree:
 		return strings.Join(hoconLines(projection.FullTree(), 0, false), "\n") + "\n"
 	case ShapeSingleQuery:
-		return hoconScalar(projection.SingleQueryValue())
+		return hoconScalar(textQueryValue(projection.facts[0]))
 	default:
-		values := projection.MultiQueryValues()
+		values := projection.textQueryValues()
 		lines := make([]string, 0, len(values))
 		for _, key := range sortedKeys(values) {
 			lines = append(lines, strconv.Quote(key)+"="+hoconScalar(values[key]))
@@ -119,12 +119,12 @@ func yamlLines(value any, depth int) []string {
 		lines := make([]string, 0, len(v))
 		for _, key := range sortedKeys(v) {
 			child := v[key]
-			if childMap, ok := child.(map[string]any); ok {
+			if childMap, ok := child.(map[string]any); ok && len(childMap) != 0 {
 				lines = append(lines, indent+yamlKey(key)+":")
 				lines = append(lines, yamlLines(childMap, depth+1)...)
 				continue
 			}
-			if childSlice, ok := child.([]any); ok {
+			if childSlice, ok := child.([]any); ok && len(childSlice) != 0 {
 				lines = append(lines, indent+yamlKey(key)+":")
 				lines = append(lines, yamlSequenceLines(childSlice, depth)...)
 				continue
@@ -212,11 +212,11 @@ func isPlainOutputKey(value string, allowDot bool) bool {
 
 func isPlainYAMLKey(value string) bool {
 	switch strings.ToLower(value) {
-	case "true", "false", "null", "~", "yes", "no", "on", "off":
+	case "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n", ".nan", ".inf", "-.inf", "-", "---", "...":
 		return false
 	}
 	_, err := strconv.ParseFloat(value, 64)
-	return err != nil
+	return err != nil && !yamlResolverRetypes(value)
 }
 
 func quoteOutputString(value string) string {
@@ -227,6 +227,8 @@ func quoteOutputString(value string) string {
 func hoconScalar(value any) string {
 	switch v := value.(type) {
 	case nil:
+		return "null"
+	case queryPlaceholder:
 		return ""
 	case string:
 		if !isPlainHOCONString(v) {
@@ -286,6 +288,8 @@ func hoconArrayScalar(value any) string {
 func yamlScalar(value any) string {
 	switch v := value.(type) {
 	case nil:
+		return "null"
+	case queryPlaceholder:
 		return strconv.Quote("")
 	case string:
 		if v == "true" || v == "false" {

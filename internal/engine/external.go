@@ -159,7 +159,7 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 			if l.s.Context().Err() != nil {
 				return facts, failures, nil
 			}
-			if l.blocked[entry.Name()] {
+			if l.blocked[strings.ToLower(entry.Name())] {
 				l.s.debug(fmt.Sprintf("External fact file %s blocked.", entry.Name()))
 				continue
 			}

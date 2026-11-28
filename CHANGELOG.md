@@ -34,6 +34,14 @@
 
 ### Changed
 
+- Narrow queries limit core work to relevant categories and shared probes.
+- Fresh, source-compatible named cache entries can skip eligible callbacks.
+  Named cache entries now preserve supported Go value types and rebuild on
+  first use after upgrading.
+- `facts.As` returns `json.Number` for dynamically decoded numbers and rejects
+  explicit null for destinations that cannot represent it.
+- Release artifacts and checksums require passing native checks for the exact
+  commit used to build them.
 - Internal, behavior-preserving refactor of CLI option intake and fact
   disabling/gating metadata: runtime parsing now derives from the shared option
   registry, core fact gating and built-in fact groups derive from one engine
@@ -53,6 +61,8 @@
 
 ### Security
 
+- External filenames use consistent case folding for disables. Fully disabled
+  registered facts are skipped before their callbacks run.
 - Disable rules now cover array elements and their fields. Cloud metadata
   clients reject redirects and expire idle connections.
 - Library-supplied facts use named persistent caches only when the caller
@@ -64,6 +74,11 @@
 
 ### Fixed
 
+- Mount capacity measurements are bounded on Linux, macOS, and FreeBSD.
+  Mount identity remains available when a capacity measurement times out.
+- An explicitly resolved nil overrides a competing lower-priority value.
+- YAML and HOCON preserve empty collections, nested nulls, and masked array
+  positions. YAML preserves string keys that look like other scalar types.
 - Queries agree with visible flat and structured facts. Configuration parsing
   recognizes supported keys in their owning sections.
 - Named cache members expire independently with deterministic TTL precedence.
