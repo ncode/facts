@@ -435,6 +435,13 @@ func TestExternalFileCache_checksSourceAndEligibility(t *testing.T) {
 		return facts
 	}
 	loader.blocked = map[string]bool{"secret": true}
+	legacy, _ := cache.externalSourcePath(filepath.Join(first, "sample.ps1"), loader.blocked)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("version: 1\nfacts: [{name: fixture, value: legacy}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_ = discover(2)
 	got := discover(0)
 	if len(got) != 2 || got[0].Value != filepath.Base(first) || got[1].Value != filepath.Base(second) {
@@ -623,7 +630,7 @@ func TestLoadExternalFacts_ignoresEnvironmentFactsWithoutRubyWordNames(t *testin
 		"FACTER_foo bar=ignored",
 	}
 
-	got, err := loadExternalEnvFacts(env)
+	got, err := loadExternalEnvFacts(env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +650,7 @@ func TestLoadExternalFacts_loadsFactsNativeEnvironmentFacts(t *testing.T) {
 		"FACTS_os.name=ignored",
 	}
 
-	got, err := loadExternalEnvFacts(env)
+	got, err := loadExternalEnvFacts(env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +664,7 @@ func TestLoadExternalFacts_loadsFactsNativeEnvironmentFacts(t *testing.T) {
 }
 
 func TestLoadExternalEnvFacts_reservesDisableControlKey(t *testing.T) {
-	got, err := loadExternalEnvFacts([]string{"FACTS_DISABLE=packages,os", "FACTS_site_role=web"})
+	got, err := loadExternalEnvFacts([]string{"FACTS_DISABLE=packages,os", "FACTS_site_role=web"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +676,7 @@ func TestLoadExternalEnvFacts_reservesDisableControlKey(t *testing.T) {
 
 func TestLoadExternalEnvFacts_reservesDisableAcrossAllPrefixes(t *testing.T) {
 	for _, name := range []string{"FACTS_DISABLE", "FACTSDISABLE", "FACTER_DISABLE", "FACTERDISABLE"} {
-		got, err := loadExternalEnvFacts([]string{name + "=packages"})
+		got, err := loadExternalEnvFacts([]string{name + "=packages"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -708,7 +715,7 @@ func TestLoadExternalFacts_factsNativeEnvironmentFactsWinCollisions(t *testing.T
 		{"FACTS_site_role=native", "FACTER_site_role=compat", "FACTER_compat_only=compat", "FACTS_native_only=native"},
 		{"FACTER_site_role=compat", "FACTS_site_role=native", "FACTS_native_only=native", "FACTER_compat_only=compat"},
 	} {
-		got, err := loadExternalEnvFacts(env)
+		got, err := loadExternalEnvFacts(env, false)
 		if err != nil {
 			t.Fatal(err)
 		}

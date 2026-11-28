@@ -440,11 +440,11 @@ func freeBSDGeomProviders(input, className string) []freeBSDGeomProvider {
 }
 
 func addFreeBSDGeomSize(values map[string]any, mediaSize string) {
-	sizeBytes, err := strconv.Atoi(strings.TrimSpace(mediaSize))
+	sizeBytes, err := strconv.ParseInt(strings.TrimSpace(mediaSize), 10, 64)
 	if err != nil {
 		return
 	}
-	values["size_bytes"] = sizeBytes
+	values["size_bytes"] = integerFact(sizeBytes)
 	values["size"] = bytesToHumanReadable(sizeBytes)
 }
 
@@ -630,14 +630,14 @@ func parseBSDDisklabelDisk(input string) map[string]any {
 	if sectorSize <= 0 || totalSectors <= 0 {
 		return nil
 	}
-	sizeBytes := totalSectors * sectorSize
+	sizeBytes := byteCount(totalSectors, sectorSize)
 	return map[string]any{
 		"size":       bytesToHumanReadable(sizeBytes),
-		"size_bytes": sizeBytes,
+		"size_bytes": integerFact(sizeBytes),
 	}
 }
 
-func parseBSDDisklabelSectorSize(input string) int {
+func parseBSDDisklabelSectorSize(input string) int64 {
 	sectorSize := parseBSDDisklabelInt(input, "bytes/sector:")
 	if sectorSize <= 0 {
 		return 512
@@ -645,7 +645,7 @@ func parseBSDDisklabelSectorSize(input string) int {
 	return sectorSize
 }
 
-func parseBSDDisklabelInt(input, key string) int {
+func parseBSDDisklabelInt(input, key string) int64 {
 	for line := range strings.Lines(input) {
 		line = strings.TrimSpace(line)
 		value, ok := strings.CutPrefix(line, key)
@@ -656,7 +656,7 @@ func parseBSDDisklabelInt(input, key string) int {
 		if len(fields) == 0 {
 			return 0
 		}
-		number, err := strconv.Atoi(fields[0])
+		number, err := strconv.ParseInt(fields[0], 10, 64)
 		if err != nil {
 			return 0
 		}
@@ -750,7 +750,7 @@ func parseDragonFlyDisklabelPartitions(device, input string) map[string]any {
 		if len(label) != 1 || label == "c" {
 			continue
 		}
-		sizeBlocks, err := strconv.Atoi(fields[1])
+		sizeBlocks, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil || sizeBlocks <= 0 {
 			continue
 		}
@@ -758,11 +758,11 @@ func parseDragonFlyDisklabelPartitions(device, input string) map[string]any {
 		if filesystem == "" || filesystem == "unused" {
 			continue
 		}
-		sizeBytes := sizeBlocks * blockSize
+		sizeBytes := byteCount(sizeBlocks, blockSize)
 		partitions["/dev/"+device+label] = map[string]any{
 			"filesystem": filesystem,
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {
@@ -876,7 +876,7 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 		if len(label) != 1 || label == "c" {
 			continue
 		}
-		sizeSectors, err := strconv.Atoi(fields[1])
+		sizeSectors, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil || sizeSectors <= 0 {
 			continue
 		}
@@ -884,11 +884,11 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 		if filesystem == "" || filesystem == "unused" {
 			continue
 		}
-		sizeBytes := sizeSectors * sectorSize
+		sizeBytes := byteCount(sizeSectors, sectorSize)
 		partitions["/dev/"+device+label] = map[string]any{
 			"filesystem": filesystem,
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {
@@ -897,7 +897,7 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 	return partitions
 }
 
-func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
+func parseNetBSDDkctlWedges(input string, sectorSize int64) map[string]any {
 	if sectorSize <= 0 {
 		sectorSize = 512
 	}
@@ -912,11 +912,11 @@ func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
 			continue
 		}
 		fields := strings.Fields(rest)
-		var blocks int
+		var blocks int64
 		filesystem := ""
 		for i := 0; i < len(fields); i++ {
 			if i+1 < len(fields) && fields[i+1] == "blocks" {
-				if value, err := strconv.Atoi(strings.Trim(fields[i], ",")); err == nil {
+				if value, err := strconv.ParseInt(strings.Trim(fields[i], ","), 10, 64); err == nil {
 					blocks = value
 				}
 			}
@@ -927,12 +927,12 @@ func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
 		if blocks <= 0 || filesystem == "" {
 			continue
 		}
-		sizeBytes := blocks * sectorSize
+		sizeBytes := byteCount(blocks, sectorSize)
 		partitions["/dev/"+name] = map[string]any{
 			"filesystem": filesystem,
 			"partlabel":  strings.TrimSpace(label),
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/ncode/facts/internal/engine"
 )
@@ -68,11 +69,25 @@ func WithExternalDirs(dirs ...string) Option {
 	}
 }
 
-// WithCache opts into the persistent fact cache with facter.conf TTL
-// semantics.
+// WithCache opts into persistent caching with facter.conf TTL semantics.
+// Use WithCacheNamespace to enable named caching of library-supplied facts.
 func WithCache() Option {
 	return func(cfg *engine.EngineConfig) error {
 		cfg.UseCache = true
+		return nil
+	}
+}
+
+// WithCacheNamespace identifies an application's named cache for registered
+// and external facts. Use a distinct ID for each independent configuration.
+// Engines that use the same ID intentionally share compatible cache entries.
+// Persistent caching also requires WithCache.
+func WithCacheNamespace(id string) Option {
+	return func(cfg *engine.EngineConfig) error {
+		if strings.TrimSpace(id) == "" || strings.ContainsRune(id, '\x00') {
+			return errors.New("facts: invalid cache namespace")
+		}
+		cfg.CacheNamespace = id
 		return nil
 	}
 }

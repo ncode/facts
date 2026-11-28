@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,153 @@ import (
 	"testing"
 	"time"
 )
+
+func TestDiscover_filenameCachePreservesNumericTypes(t *testing.T) {
+	for _, test := range []struct {
+		filename string
+		wire     string
+	}{
+		{"numeric.json", `{"numeric":{"values":[1.0,9007199254740993,18446744073709551615]}}`},
+		{"numeric.yaml", "numeric:\n  values: [1.0, 9007199254740993, 18446744073709551615]\n"},
+		{"numeric.sh", "#!/bin/sh\nprintf 'numeric:\\n  values: [1.0, 9007199254740993, 18446744073709551615]\\n'\n"},
+	} {
+		t.Run(test.filename, func(t *testing.T) {
+			if test.filename == "numeric.sh" && (runtime.GOOS == "windows" || runtime.GOOS == "plan9") {
+				t.Skip("requires a POSIX shell")
+			}
+			redirectCacheDir(t)
+			dir := t.TempDir()
+			path := filepath.Join(dir, test.filename)
+			if err := os.WriteFile(path, []byte(test.wire), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			eng, err := New(WithExternalDirs(dir), WithCache(), WithConfigFile(writeTTLConfig(t, test.filename)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cold any
+			for run := range 2 {
+				snap, err := eng.Discover(t.Context(), "numeric.values")
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := snap.Value("numeric.values")
+				if err != nil {
+					t.Fatal(err)
+				}
+				values := got.([]any)
+				if values[0] != float64(1) || fmt.Sprint(values[1]) != "9007199254740993" || values[2] != uint64(math.MaxUint64) {
+					t.Errorf("run %d values = %#v, want exact numeric values", run, values)
+				}
+				if run == 0 {
+					cold = values
+					if err := os.WriteFile(path, []byte("changed source\n"), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				} else if !reflect.DeepEqual(got, cold) {
+					t.Errorf("warm = %#v, cold = %#v", got, cold)
+				}
+			}
+		})
+	}
+}
+
+func TestDiscover_indexedDisablePreservesPositions(t *testing.T) {
+	d := t.TempDir()
+	source := filepath.Join(d, "services.json")
+	config := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(source, []byte(`{"audit_services":[{"label":"hidden","keep":true},{"label":"masked"},null,{"label":"visible"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(`facts : { disable : ["audit_services.0.label","audit_services.1"]
+ttls : [{"services.json" : "1 hour"}] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	redirectCacheDir(t)
+	eng, err := New(WithExternalDirs(d), WithConfigFile(config), WithCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"audit_services"}, {"audit_services.+01", "audit_services.3.label"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"audit_services.0.label", "audit_services.1", "audit_services.+01"} {
+			if value, err := snap.Value(name); !errors.Is(err, ErrFactNotFound) {
+				t.Errorf("%s = %#v, %v, want missing", name, value, err)
+			}
+		}
+		if value, err := snap.Value("audit_services.3.label"); err != nil || value != "visible" {
+			t.Errorf("retained sibling = %#v, %v", value, err)
+		}
+		if value, err := snap.Value("audit_services.2"); err != nil || value != nil {
+			t.Errorf("ordinary null = %#v, %v", value, err)
+		}
+		list := snap.Tree()["audit_services"].([]any)
+		if len(list) != 4 || list[1] != nil {
+			t.Errorf("list = %#v, want masked index with unchanged length", list)
+		}
+		if first := list[0].(map[string]any); len(first) != 1 || first["keep"] != true {
+			t.Errorf("first element = %#v, want just the retained field", first)
+		}
+	}
+}
+
+func TestDiscover_visibleFlatValueWinsLookup(t *testing.T) {
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "parent.json"), []byte(`{"inventory":{"branch":{"leaf":"nested","other":"only nested"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const name = "inventory.branch.leaf"
+	eng, err := New(WithExternalDirs(d), WithFact(name, func(context.Context) (any, error) { return "flat", nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {name, "inventory.branch.other"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap.Tree()[name] != "flat" || maps.Collect(snap.All())[name] != "flat" {
+			t.Error("flat key absent from the visible tree")
+		}
+		if got, err := As[string](snap, name); err != nil || got != "flat" {
+			t.Errorf("As = %q, %v, want flat", got, err)
+		}
+	}
+}
+
+func TestDiscover_masksArrayInVisibleFlatFact(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "services.json")
+	if err := os.WriteFile(source, []byte(`{"flat.services":["blocked",null]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "parent.json"), []byte(`{"flat":{"branch":"visible"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(conf, []byte(`facts : { disable : ["flat.services.0"] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(WithConfigFile(conf), WithExternalDirs(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"flat.services"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value, err := snap.Value("flat.services.00"); !errors.Is(err, ErrFactNotFound) {
+			t.Errorf("masked index = %#v, %v, want missing", value, err)
+		}
+		if value, err := snap.Value("flat.services.01"); err != nil || value != nil {
+			t.Errorf("ordinary null = %#v, %v, want found nil", value, err)
+		}
+	}
+}
 
 func TestDiscover_registeredCycles(t *testing.T) {
 	const child = "FACTS_TEST_REGISTERED_CYCLES"
@@ -49,7 +198,7 @@ func TestDiscover_registeredCycles(t *testing.T) {
 		"mixed":   mixed,
 	}
 	redirectCacheDir(t)
-	eng, err := New(WithCache(), WithConfigFile(writeTTLConfig(t, "sample")),
+	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) { return value, nil }),
 		WithFact("invalid", func(context.Context) (any, error) { return invalid, nil }))
 	if err != nil {
@@ -109,7 +258,7 @@ func TestDiscover_appliesDisableAndSelectionToCancelledSnapshot(t *testing.T) {
 	cache := redirectCacheDir(t)
 	conf := filepath.Join(t.TempDir(), "facts.conf")
 	err := os.WriteFile(conf, []byte(`facts : {
-		disable : ["sample.private"]
+		disable : ["sample.private", "sample.array.0"]
 		ttls : [{"sample" : "30 days"}]
 	}`), 0o600)
 	if err != nil {
@@ -118,9 +267,9 @@ func TestDiscover_appliesDisableAndSelectionToCancelledSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sourceErr := errors.New("fixture resolver failed")
-	eng, err := New(WithCache(), WithConfigFile(conf),
+	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
 		WithFact("sample", func(context.Context) (any, error) {
-			return map[string]any{"public": "ok", "private": "blocked"}, nil
+			return map[string]any{"public": "ok", "private": "blocked", "array": []any{"masked", "visible"}}, nil
 		}),
 		WithFact("sample.private.label", cachingResolver("blocked")),
 		WithFact("unrelated", cachingResolver("outside query")),
@@ -134,12 +283,15 @@ func TestDiscover_appliesDisableAndSelectionToCancelledSnapshot(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, sourceErr) {
 		t.Fatalf("Discover returned %v, want cancellation and source error", err)
 	}
-	want := map[string]any{"sample": map[string]any{"public": "ok"}}
+	want := map[string]any{"sample": map[string]any{"public": "ok", "array": []any{nil, "visible"}}}
 	if got := snap.Tree(); !reflect.DeepEqual(got, want) {
 		t.Errorf("partial tree = %#v, want %#v", got, want)
 	}
 	if _, err := snap.Value("sample.private.label"); !errors.Is(err, ErrFactNotFound) {
 		t.Errorf("lookup of disabled descendant returned %v", err)
+	}
+	if _, err := snap.Value("sample.array.00"); !errors.Is(err, ErrFactNotFound) {
+		t.Errorf("lookup of disabled array element returned %v", err)
 	}
 	files, err := os.ReadDir(cache)
 	if err != nil || len(files) != 0 {
@@ -291,7 +443,7 @@ func TestDiscover_structuredWinnerAcrossSnapshotViews(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "source.json"), []byte(`{"sample":{"origin":"external"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	eng, err := New(WithExternalDirs(dir), WithCache(), WithConfigFile(writeTTLConfig(t, "sample")),
+	eng, err := New(WithExternalDirs(dir), WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) {
 			return map[string]any{"origin": "registered", "losing_key": true}, nil
 		}))

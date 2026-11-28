@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,11 +11,13 @@ import (
 
 // ResolvedFact is a fact value after resolution and before presentation.
 type ResolvedFact struct {
-	Name      string
-	Value     any
-	UserQuery string
-	Type      string
-	File      string
+	Name        string
+	Value       any
+	UserQuery   string
+	Type        string
+	source      string
+	filenameTTL bool
+	flat        bool
 }
 
 func integerFact(value int64) any {
@@ -45,6 +48,7 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
 	root := make(map[string]any, len(facts))
+	rootRanks := make(map[string]int)
 	var collisions []ResolvedFact
 	winners := make(map[string]int, len(facts))
 	for i, fact := range facts {
@@ -56,11 +60,24 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 		if fact.Value == nil || winners[fact.Name] != i {
 			continue
 		}
+		if fact.flat && !includeTypedDotted {
+			root[fact.Name] = fact.Value
+			continue
+		}
 		parts := strings.Split(fact.Name, ".")
+		rank := sourceRank(fact)
+		if len(parts) == 1 && rank > rootRanks[fact.Name] {
+			// A source can redefine the root assembled from lower-tier children.
+			root[fact.Name] = fact.Value
+			rootRanks[fact.Name] = rank
+			continue
+		}
 		if len(parts) > 1 && fact.Type != "" && !includeTypedDotted {
 			if _, ok := root[parts[0]]; ok {
 				if !insert(root, parts, fact.Value) {
 					collisions = append(collisions, fact)
+				} else {
+					rootRanks[parts[0]] = max(rootRanks[parts[0]], rank)
 				}
 				continue
 			}
@@ -69,9 +86,22 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 		}
 		if !insert(root, parts, fact.Value) {
 			collisions = append(collisions, fact)
+		} else {
+			rootRanks[parts[0]] = max(rootRanks[parts[0]], rank)
 		}
 	}
 	return root, collisions
+}
+
+func sourceRank(fact ResolvedFact) int {
+	switch fact.Type {
+	case "custom":
+		return 1
+	case "external":
+		return 2
+	default:
+		return 0
+	}
 }
 
 // ValueForQuery returns the value selected by fact.UserQuery from fact.Value.
@@ -106,15 +136,22 @@ func insert(root map[string]any, parts []string, value any) bool {
 		return true
 	}
 
-	next, ok := root[parts[0]].(map[string]any)
-	if !ok {
-		if _, exists := root[parts[0]]; exists {
+	var next map[string]any
+	if current, exists := root[parts[0]]; exists {
+		child, ok := current.(map[string]any)
+		if !ok {
 			return false
 		}
-		next = make(map[string]any)
-		root[parts[0]] = next
+		next = maps.Clone(child)
 	}
-	return insert(next, parts[1:], value)
+	if next == nil {
+		next = make(map[string]any)
+	}
+	if !insert(next, parts[1:], value) {
+		return false
+	}
+	root[parts[0]] = next
+	return true
 }
 
 func reportCollectionCollision(log *slog.Logger, fact ResolvedFact) {
@@ -134,58 +171,61 @@ func dig(value any, parts []string) any {
 }
 
 func digValue(value any, parts []string) (any, bool) {
-	if len(parts) == 0 {
-		return value, true
+	for _, part := range parts {
+		var ok bool
+		value, ok = factChild(value, part)
+		if !ok {
+			return nil, false
+		}
 	}
+	return value, true
+}
+
+func factChild(value any, part string) (any, bool) {
 	switch v := value.(type) {
 	case map[string]any:
-		next, ok := v[parts[0]]
-		if !ok {
-			return nil, false
-		}
-		return digValue(next, parts[1:])
+		next, ok := v[part]
+		return next, ok
 	case map[any]any:
-		next, ok := v[parts[0]]
-		if !ok {
-			for key, value := range v {
-				if fmt.Sprint(key) == parts[0] {
-					next = value
-					ok = true
-					break
-				}
+		if next, ok := v[part]; ok {
+			return next, true
+		}
+		for key, child := range v {
+			if fmt.Sprint(key) == part {
+				return child, true
 			}
 		}
-		if !ok {
-			return nil, false
-		}
-		return digValue(next, parts[1:])
 	case []any:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
+		if i, ok := factIndex(part, len(v)); ok {
+			return v[i], true
 		}
-		return digValue(v[index], parts[1:])
 	case []string:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
+		if i, ok := factIndex(part, len(v)); ok {
+			return v[i], true
 		}
-		if len(parts) > 1 {
-			return nil, false
-		}
-		return v[index], true
 	case []int:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
+		if i, ok := factIndex(part, len(v)); ok {
+			return v[i], true
 		}
-		if len(parts) > 1 {
-			return nil, false
-		}
-		return v[index], true
-	default:
-		return nil, false
 	}
+	return nil, false
+}
+
+func factIndex(part string, length int) (int, bool) {
+	i, err := strconv.Atoi(part)
+	return i, err == nil && i >= 0 && i < length
+}
+
+func arrayIndex(value any, part string) (int, bool) {
+	switch v := value.(type) {
+	case []any:
+		return factIndex(part, len(v))
+	case []string:
+		return factIndex(part, len(v))
+	case []int:
+		return factIndex(part, len(v))
+	}
+	return 0, false
 }
 
 func sortedKeys(m map[string]any) []string {

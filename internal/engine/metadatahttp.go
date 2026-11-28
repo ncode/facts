@@ -12,13 +12,19 @@ import (
 // hostile or misrouted endpoint streaming an unbounded body.
 const metadataMaxBodyBytes = 1 << 20
 
-// newMetadataHTTPClient builds the proxy-less client every cloud provider uses
-// for link-local metadata. Proxy is nil so a configured HTTP(S)_PROXY cannot
-// redirect a 169.254.x.x metadata request off-host.
+var metadataTransport = &http.Transport{
+	MaxIdleConns:    8,
+	IdleConnTimeout: 30 * time.Second,
+}
+
+// newMetadataHTTPClient keeps link-local requests on the configured endpoint.
 func newMetadataHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: nil},
+		Transport: metadataTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

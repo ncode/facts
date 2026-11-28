@@ -120,7 +120,7 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 		return nil, err
 	}
 	if l.includeEnv && l.s.Context().Err() == nil {
-		envFacts, err := loadExternalEnvFacts(l.host.environ())
+		envFacts, err := loadExternalEnvFacts(l.host.environ(), l.cache != nil)
 		if err != nil {
 			if l.mode == externalFactLoaderCLI {
 				return nil, err
@@ -194,13 +194,22 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				failures = append(failures, err)
 				continue
 			}
+			if l.cache != nil {
+				origin, err := filepath.Abs(path)
+				if err != nil {
+					origin = path
+				}
+				for i := range loaded {
+					loaded[i].source = origin
+				}
+			}
 			facts = append(facts, loaded...)
 		}
 	}
 	return facts, failures, nil
 }
 
-func loadExternalEnvFacts(env []string) ([]ResolvedFact, error) {
+func loadExternalEnvFacts(env []string, recordSource bool) ([]ResolvedFact, error) {
 	values := make(map[string]string)
 	nativeNames := make(map[string]bool)
 	for _, entry := range env {
@@ -246,7 +255,14 @@ func loadExternalEnvFacts(env []string) ([]ResolvedFact, error) {
 
 	facts := make([]ResolvedFact, 0, len(keys))
 	for _, key := range keys {
-		facts = append(facts, ResolvedFact{Name: key, Value: values[key], Type: "external"})
+		fact := ResolvedFact{Name: key, Value: values[key], Type: "external"}
+		if recordSource {
+			fact.source = "env:FACTER_"
+			if nativeNames[key] {
+				fact.source = "env:FACTS_"
+			}
+		}
+		facts = append(facts, fact)
 	}
 	return facts, nil
 }
@@ -389,17 +405,27 @@ func (l externalFactLoader) loadExternalFactFile(path string, mode os.FileMode) 
 		return nil, nil
 	}
 	cachePath, ttl := l.cache.externalSourcePath(path, l.blocked)
+	var facts []ResolvedFact
+	var cached bool
 	if cachePath != "" {
-		if facts, ok := readExternalSource(cachePath, ttl); ok {
-			return facts, nil
+		facts, cached = readExternalSource(cachePath, ttl)
+	}
+	var err error
+	if !cached {
+		facts, err = load(path)
+		if cachePath != "" && l.cacheWrites != nil && facts != nil && err == nil && l.s.Context().Err() == nil {
+			*l.cacheWrites = append(*l.cacheWrites, externalCacheWrite{
+				path:  cachePath,
+				facts: cloneFacts(FilterDisabledFacts(facts, l.blocked)),
+			})
 		}
 	}
-	facts, err := load(path)
-	if cachePath != "" && l.cacheWrites != nil && facts != nil && err == nil && l.s.Context().Err() == nil {
-		*l.cacheWrites = append(*l.cacheWrites, externalCacheWrite{
-			path:  cachePath,
-			facts: cloneFacts(FilterDisabledFacts(facts, l.blocked)),
-		})
+	if l.cache != nil {
+		if _, configured := l.cache.ttls[filepath.Base(path)]; configured {
+			for i := range facts {
+				facts[i].filenameTTL = true
+			}
+		}
 	}
 	return facts, err
 }
@@ -880,6 +906,9 @@ func normalizeStructuredValue(value any) (any, error) {
 				return i, nil
 			}
 			return int(i), nil
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n, nil
 		}
 		if f, err := v.Float64(); err == nil {
 			return f, nil

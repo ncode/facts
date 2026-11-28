@@ -14,7 +14,7 @@ func BenchmarkLoadExternalEnvFacts(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		facts, err := loadExternalEnvFacts(env)
+		facts, err := loadExternalEnvFacts(env, false)
 		if err != nil {
 			b.Fatal(err)
 		}

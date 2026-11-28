@@ -53,11 +53,22 @@
 
 ### Security
 
+- Disable rules now cover array elements and their fields. Cloud metadata
+  clients reject redirects and expire idle connections.
+- Library-supplied facts use named persistent caches only when the caller
+  supplies `WithCacheNamespace`. Cache hits preserve source precedence.
+
 - EC2 inventory skips instance profile and instance identity role credential
   branches before retrieving metadata. Discovery discards old cache groups
   containing EC2 metadata. Review access to any previously exported inventory.
 
 ### Fixed
+
+- Queries agree with visible flat and structured facts. Configuration parsing
+  recognizes supported keys in their owning sections.
+- Named cache members expire independently with deterministic TTL precedence.
+  Filename cache hits preserve normalized numeric types.
+- BSD ARM memory, swap, disk, and partition byte counts retain 64-bit precision.
 
 - Partial discovery honors disabled facts and query scope. Whole-tree and
   individual views agree on the winning source for a structured fact.

@@ -214,10 +214,10 @@ type Session struct {
 	macOSSystemProfilerSoftware  memo[macOSSystemProfilerSoftware]
 	macOSSystemProfilerEthernet  memo[macOSSystemProfilerEthernet]
 	linuxDistro                  memo[linuxDistro]
-	totalPhysicalMemoryBytes     memo[int]
-	availablePhysicalMemoryBytes memo[int]
-	totalSwapMemoryBytes         memo[int]
-	availableSwapMemoryBytes     memo[int]
+	totalPhysicalMemoryBytes     memo[int64]
+	availablePhysicalMemoryBytes memo[int64]
+	totalSwapMemoryBytes         memo[int64]
+	availableSwapMemoryBytes     memo[int64]
 	swapEncrypted                memo[bool]
 	windowsMemory                memo[windowsMemory]
 	freeBSDMemoryInfo            memo[freeBSDMemoryInfo]
@@ -389,17 +389,17 @@ func (s *Session) cachedMacOSSystemProfilerEthernet() macOSSystemProfilerEtherne
 func (s *Session) cachedLinuxDistro() linuxDistro {
 	return s.linuxDistro.get(func() linuxDistro { return probeLinuxDistro(s) })
 }
-func (s *Session) cachedTotalPhysicalMemoryBytes() int {
-	return s.totalPhysicalMemoryBytes.get(func() int { return probeTotalPhysicalMemoryBytes(s) })
+func (s *Session) cachedTotalPhysicalMemoryBytes() int64 {
+	return s.totalPhysicalMemoryBytes.get(func() int64 { return probeTotalPhysicalMemoryBytes(s) })
 }
-func (s *Session) cachedAvailablePhysicalMemoryBytes() int {
-	return s.availablePhysicalMemoryBytes.get(func() int { return probeAvailablePhysicalMemoryBytes(s) })
+func (s *Session) cachedAvailablePhysicalMemoryBytes() int64 {
+	return s.availablePhysicalMemoryBytes.get(func() int64 { return probeAvailablePhysicalMemoryBytes(s) })
 }
-func (s *Session) cachedTotalSwapMemoryBytes() int {
-	return s.totalSwapMemoryBytes.get(func() int { return probeTotalSwapMemoryBytes(s) })
+func (s *Session) cachedTotalSwapMemoryBytes() int64 {
+	return s.totalSwapMemoryBytes.get(func() int64 { return probeTotalSwapMemoryBytes(s) })
 }
-func (s *Session) cachedAvailableSwapMemoryBytes() int {
-	return s.availableSwapMemoryBytes.get(func() int { return probeAvailableSwapMemoryBytes(s) })
+func (s *Session) cachedAvailableSwapMemoryBytes() int64 {
+	return s.availableSwapMemoryBytes.get(func() int64 { return probeAvailableSwapMemoryBytes(s) })
 }
 func (s *Session) cachedSwapEncrypted() bool {
 	return s.swapEncrypted.get(func() bool { return probeSwapEncrypted(s) })

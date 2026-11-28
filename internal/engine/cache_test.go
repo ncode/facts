@@ -6,48 +6,80 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-func TestFactCache_resolvesFreshCachedFactAndSkipsSearch(t *testing.T) {
+func TestNamedCacheGroupMembersExpireIndependently(t *testing.T) {
 	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"os":                   "Ubuntu",
-	})
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-	searched := []ResolvedFact{{Name: "os", Type: "core"}, {Name: "site_role", Type: "custom"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if want := []ResolvedFact{{Name: "site_role", Type: "custom"}}; !reflect.DeepEqual(remaining, want) {
-		t.Fatalf("remaining = %#v, want %#v", remaining, want)
+	cache := NewFactCache(dir, []FactTTL{{Fact: "pair", TTL: "1 hour"}},
+		[]FactGroup{{Name: "pair", Facts: []string{"first", "second"}}}, nil)
+	apply := func(name, value string) string {
+		t.Helper()
+		facts := []ResolvedFact{{Name: name, Value: value, Type: "core"}}
+		if err := cache.applyNamedCache(t.Context(), facts, "", false, nil); err != nil {
+			t.Error(err)
+		}
+		return facts[0].Value.(string)
 	}
-	if want := []ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}; !reflect.DeepEqual(cached, want) {
-		t.Fatalf("cached = %#v, want %#v", cached, want)
+	var workers sync.WaitGroup
+	workers.Go(func() { apply("first", "saved first") })
+	workers.Go(func() { apply("second", "saved second") })
+	workers.Wait()
+	for _, name := range []string{"first", "second", "first"} {
+		if got := apply(name, "changed"); got != "saved "+name {
+			t.Errorf("%s = %q, want surviving fresh record", name, got)
+		}
+	}
+	siblingTime := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
+	expired := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	members := filepath.Join(dir, ".members")
+	entries, err := os.ReadDir(members)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("named members = %v, %v", entries, err)
+	}
+	var sibling string
+	for _, entry := range entries {
+		path := filepath.Join(members, entry.Name())
+		when := expired
+		if readJSONFile(t, path)["value"] == "saved second" {
+			sibling, when = path, siblingTime
+		}
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := apply("first", "refreshed"); got != "refreshed" {
+		t.Errorf("expired member = %q", got)
+	}
+	if got := apply("second", "changed"); got != "saved second" {
+		t.Errorf("fresh sibling = %q", got)
+	}
+	if info, err := os.Stat(sibling); err != nil || !info.ModTime().Equal(siblingTime) {
+		t.Errorf("fresh sibling timestamp changed after independent refresh: %v, %v", info, err)
 	}
 }
 
-func TestFactCache_disabledCachesAreNoops(t *testing.T) {
-	searched := []ResolvedFact{{Name: "os", Type: "core"}}
-
-	for _, cache := range []*FactCache{nil, {}} {
-		remaining, cached := cache.ResolveFacts(searched)
-		if !reflect.DeepEqual(remaining, searched) {
-			t.Fatalf("ResolveFacts() remaining = %#v, want %#v", remaining, searched)
-		}
-		if cached != nil {
-			t.Fatalf("ResolveFacts() cached = %#v, want nil", cached)
-		}
-		if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}); err != nil {
-			t.Fatalf("CacheFacts() err = %v, want nil", err)
+func TestNamedCacheGroupPrecedence(t *testing.T) {
+	cache := NewFactCache(t.TempDir(), []FactTTL{
+		{Fact: "z-last", TTL: "1 hour"}, {Fact: "a-first", TTL: "1 minute"},
+		{Fact: "specific", TTL: "1 day"}, {Fact: "node.direct", TTL: "2 hours"},
+	}, []FactGroup{
+		{Name: "z-last", Facts: []string{"node"}},
+		{Name: "a-first", Facts: []string{"node"}},
+		{Name: "specific", Facts: []string{"node.direct", "node.deeper.child"}},
+	}, nil)
+	for range 80 {
+		for name, want := range map[string]string{
+			"node.ordinary": "a-first", "node.direct": "node.direct", "node.deeper.child": "specific",
+		} {
+			if got, _, _ := cache.cacheGroupForFact(name); got != want {
+				t.Fatalf("%s selects %q, want %q", name, got, want)
+			}
 		}
 	}
 }
@@ -158,144 +190,13 @@ func TestPlatformDefaultCachePathUsesDefaultPathOutsideWindows(t *testing.T) {
 	}
 }
 
-func TestFactCache_resolvesExternalFactFromFileBasenameCacheGroup(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "ext_file.txt")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"my_external_fact":     "ext_fact",
-		"other_external_fact":  "other_ext_fact",
-	})
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "ext_file.txt", TTL: "1 hour"}}, nil, discardLog())
-	searched := []ResolvedFact{{Name: "my_external_fact", Type: "file", File: "/tmp/ext_file.txt"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if len(remaining) != 0 {
-		t.Fatalf("remaining = %#v, want none", remaining)
-	}
-	if want := []ResolvedFact{
-		{Name: "my_external_fact", Value: "ext_fact", Type: "file", File: "/tmp/ext_file.txt"},
-		{Name: "other_external_fact", Value: "other_ext_fact", Type: "file", File: "/tmp/ext_file.txt"},
-	}; !reflect.DeepEqual(cached, want) {
-		t.Fatalf("cached = %#v, want %#v", cached, want)
-	}
-}
-
-func TestFactCache_refusesExternalFactFromCustomGroupLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "cached-custom-facts")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"my_external_fact":     "ext_fact",
-	})
-	errors := []string{}
-	logger := captureLogger(nil, nil, &errors)
-
-	cache := NewFactCache(
-		dir,
-		[]FactTTL{{Fact: "cached-custom-facts", TTL: "1 hour"}},
-		[]FactGroup{{Name: "cached-custom-facts", Facts: []string{"ext_file.txt"}}},
-		logger,
-	)
-	searched := []ResolvedFact{{Name: "my_external_fact", Type: "file", File: "/tmp/ext_file.txt"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if !reflect.DeepEqual(remaining, searched) {
-		t.Fatalf("remaining = %#v, want searched fact", remaining)
-	}
-	if len(cached) != 0 {
-		t.Fatalf("cached = %#v, want none", cached)
-	}
-	wantError := "Cannot cache 'ext_file.txt' fact from 'cached-custom-facts' group. Caching custom group is not supported for external facts."
-	if !reflect.DeepEqual(errors, []string{wantError}) {
-		t.Fatalf("errors = %#v, want %#v", errors, []string{wantError})
-	}
-}
-
-func TestFactCache_ignoresExpiredCacheAndDeletesFile(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"os":                   "Ubuntu",
-	})
-	old := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(cachePath, old, old); err != nil {
-		t.Fatal(err)
-	}
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-	searched := []ResolvedFact{{Name: "os", Type: "core"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if !reflect.DeepEqual(remaining, searched) {
-		t.Fatalf("remaining = %#v, want searched fact", remaining)
-	}
-	if len(cached) != 0 {
-		t.Fatalf("cached = %#v, want none", cached)
-	}
-	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
-		t.Fatalf("cache file exists after expiry, stat err = %v", err)
-	}
-}
-
-func TestFactCache_resolveFactsDeletesCacheWhenSearchedCoreFactMissingLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"memory":               "1 GiB",
-	})
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-	searched := []ResolvedFact{{Name: "os", Type: "core"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if !reflect.DeepEqual(remaining, searched) {
-		t.Fatalf("remaining = %#v, want searched fact", remaining)
-	}
-	if len(cached) != 0 {
-		t.Fatalf("cached = %#v, want none", cached)
-	}
-	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
-		t.Fatalf("cache file still exists after missing fact, stat err = %v", err)
-	}
-}
-
-func TestFactCache_cacheFactsWritesConfiguredGroups(t *testing.T) {
-	dir := t.TempDir()
-	cache := NewFactCache(dir, []FactTTL{{Fact: "networking", TTL: "30 minutes"}}, nil, discardLog())
-
-	if err := cache.CacheFacts([]ResolvedFact{
-		{Name: "networking.hostname", Value: "node.example", Type: "core"},
-		{Name: "site_role", Value: "web", Type: "custom"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, filepath.Join(dir, "networking"))
-	if data["cache_format_version"] != float64(1) {
-		t.Fatalf("cache_format_version = %#v, want 1", data["cache_format_version"])
-	}
-	if data["networking.hostname"] != "node.example" {
-		t.Fatalf("networking.hostname = %#v, want node.example", data["networking.hostname"])
-	}
-	if _, ok := data["site_role"]; ok {
-		t.Fatalf("site_role was cached in networking group: %#v", data)
-	}
-}
-
 func TestDiscover_disabledFactIsNotServedFromFreshCache(t *testing.T) {
 	cacheDir := t.TempDir()
-	writeJSONFile(t, filepath.Join(cacheDir, "networking"), map[string]any{
-		"cache_format_version": float64(1),
-		"networking.hostname":  "cached-host",
-	})
+	ttls := []FactTTL{{Fact: "networking", TTL: "1 hour"}}
+	cache := NewFactCache(cacheDir, ttls, nil, discardLog())
+	if err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "networking.hostname", Value: "cached-host"}}, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
 	oldDefaultCachePath := DefaultCachePath
 	DefaultCachePath = func() string { return cacheDir }
 	t.Cleanup(func() { DefaultCachePath = oldDefaultCachePath })
@@ -303,7 +204,7 @@ func TestDiscover_disabledFactIsNotServedFromFreshCache(t *testing.T) {
 	eng, err := NewEngine(EngineConfig{
 		UseCache:      true,
 		ConfigLoaded:  true,
-		Config:        Config{TTLs: []FactTTL{{Fact: "networking", TTL: "1 hour"}}},
+		Config:        Config{TTLs: ttls},
 		ExtraDisabled: []string{"networking.hostname"},
 	})
 	if err != nil {
@@ -326,24 +227,33 @@ func TestDiscover_prunedSubfactIsNotCached(t *testing.T) {
 	t.Cleanup(func() { DefaultCachePath = oldDefaultCachePath })
 
 	eng, err := NewEngine(EngineConfig{
-		UseCache:     true,
-		ConfigLoaded: true,
+		UseCache:       true,
+		CacheNamespace: "fixture",
+		ConfigLoaded:   true,
 		Config: Config{
-			Disabled: []string{"os.release"},
-			TTLs:     []FactTTL{{Fact: "operating system", TTL: "1 hour"}},
+			Disabled: []string{"fixture_os.release"},
+			TTLs:     []FactTTL{{Fact: "fixture_os", TTL: "1 hour"}},
 		},
+		Facts: []ProgrammaticFact{{Name: "fixture_os", Resolve: func(context.Context) (any, error) {
+			return map[string]any{"release": "blocked", "name": "fixture"}, nil
+		}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.Discover(context.Background(), "os"); err != nil {
+	if _, err := eng.Discover(context.Background(), "fixture_os"); err != nil {
 		t.Fatal(err)
 	}
 
-	data := readJSONFile(t, filepath.Join(cacheDir, "operating system"))
-	osFact, ok := data["os"].(map[string]any)
+	members := filepath.Join(cacheDir, ".members")
+	entries, err := os.ReadDir(members)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("named cache entries = %v, %v, want one", entries, err)
+	}
+	data := readJSONFile(t, filepath.Join(members, entries[0].Name()))
+	osFact, ok := data["value"].(map[string]any)
 	if !ok {
-		t.Fatalf("cached os = %#v, want object", data["os"])
+		t.Fatalf("cached os = %#v, want object", data["value"])
 	}
 	if _, ok := osFact["release"]; ok {
 		t.Fatalf("cached os = %#v, want os.release pruned before cache write", osFact)
@@ -357,81 +267,9 @@ func TestFactCache_cacheFactsReturnsNonPermissionMkdirError(t *testing.T) {
 	}
 	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
 
-	err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}})
+	err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}, "", false, nil)
 	if err == nil {
 		t.Fatal("CacheFacts() err = nil, want mkdir error for file cache path")
-	}
-}
-
-func TestFactCache_cacheFactsWritesExternalFileBasenameGroup(t *testing.T) {
-	dir := t.TempDir()
-	cache := NewFactCache(dir, []FactTTL{{Fact: "ext_file.txt", TTL: "1 hour"}}, nil, discardLog())
-
-	if err := cache.CacheFacts([]ResolvedFact{
-		{Name: "my_external_fact", Value: "ext_fact", Type: "file", File: "/tmp/ext_file.txt"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, filepath.Join(dir, "ext_file.txt"))
-	if data["cache_format_version"] != float64(1) {
-		t.Fatalf("cache_format_version = %#v, want 1", data["cache_format_version"])
-	}
-	if data["my_external_fact"] != "ext_fact" {
-		t.Fatalf("my_external_fact = %#v, want ext_fact", data["my_external_fact"])
-	}
-}
-
-func TestFactCache_cacheFactsSkipsFreshCacheThatAlreadyContainsFacts(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"os":                   "Ubuntu",
-	})
-	before, err := os.Stat(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Fedora", Type: "core"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, cachePath)
-	if data["os"] != "Ubuntu" {
-		t.Fatalf("cached os = %#v, want fresh cache left untouched", data["os"])
-	}
-	after, err := os.Stat(cachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !after.ModTime().Equal(before.ModTime()) {
-		t.Fatalf("cache mtime changed from %s to %s, want unchanged", before.ModTime(), after.ModTime())
-	}
-}
-
-func TestFactCache_cacheFactsRewritesStaleCache(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(1),
-		"os":                   "Ubuntu",
-	})
-	old := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(cachePath, old, old); err != nil {
-		t.Fatal(err)
-	}
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Fedora", Type: "core"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, cachePath)
-	if data["os"] != "Fedora" {
-		t.Fatalf("cached os = %#v, want stale cache rewritten", data["os"])
 	}
 }
 
@@ -502,7 +340,7 @@ func TestFactCache_ignoresUnsafeCacheGroupNames(t *testing.T) {
 		discardLog(),
 	)
 
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "../outside-cache", Value: "pwned", Type: "external"}}); err != nil {
+	if err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "../outside-cache", Value: "fixture", Type: "external"}}, "", true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -545,7 +383,7 @@ func TestFactCache_cacheFactsWarnsWhenCacheFileCannotBeWrittenLikeRubyCacheManag
 	logger := captureLogger(nil, &warnings, nil)
 	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, logger)
 
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}); err != nil {
+	if err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}, "", false, nil); err != nil {
 		t.Fatalf("CacheFacts() err = %v, want nil", err)
 	}
 
@@ -554,173 +392,6 @@ func TestFactCache_cacheFactsWarnsWhenCacheFileCannotBeWrittenLikeRubyCacheManag
 	}
 	if !strings.Contains(warnings[0], "Could not write cache: ") {
 		t.Fatalf("warning = %q, want cache write warning", warnings[0])
-	}
-}
-
-func TestFactCache_cacheFactsOverwritesInvalidFreshCacheLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	if err := os.WriteFile(cachePath, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	debugMessages := []string{}
-	logger := captureLogger(&debugMessages, nil, nil)
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, logger)
-
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, cachePath)
-	if data["os"] != "Ubuntu" {
-		t.Fatalf("cached os = %#v, want Ubuntu", data["os"])
-	}
-	if data["cache_format_version"] != float64(1) {
-		t.Fatalf("cache_format_version = %#v, want 1", data["cache_format_version"])
-	}
-	wantDebug := "Failed to read cache file " + cachePath + ". Detail:"
-	foundDebug := false
-	for _, message := range debugMessages {
-		if strings.Contains(message, wantDebug) {
-			foundDebug = true
-			break
-		}
-	}
-	if !foundDebug {
-		t.Fatalf("debug messages = %#v, want one containing %q", debugMessages, wantDebug)
-	}
-}
-
-func TestFactCache_cacheFactsLogsNoKeysForNonObjectFreshCacheLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	if err := os.WriteFile(cachePath, []byte("[]"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	debugMessages := []string{}
-	logger := captureLogger(&debugMessages, nil, nil)
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, logger)
-
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, cachePath)
-	if data["os"] != "Ubuntu" {
-		t.Fatalf("cached os = %#v, want Ubuntu", data["os"])
-	}
-	wantDebug := "No keys found in " + cachePath + ". Detail:"
-	foundDebug := false
-	for _, message := range debugMessages {
-		if strings.Contains(message, wantDebug) {
-			foundDebug = true
-			break
-		}
-	}
-	if !foundDebug {
-		t.Fatalf("debug messages = %#v, want one containing %q", debugMessages, wantDebug)
-	}
-}
-
-func TestFactCache_cacheFactsLogsNoKeysForNilFreshCacheLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	if err := os.WriteFile(cachePath, []byte("null"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	debugMessages := []string{}
-	logger := captureLogger(&debugMessages, nil, nil)
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, logger)
-
-	if err := cache.CacheFacts([]ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}); err != nil {
-		t.Fatal(err)
-	}
-
-	data := readJSONFile(t, cachePath)
-	if data["os"] != "Ubuntu" {
-		t.Fatalf("cached os = %#v, want Ubuntu", data["os"])
-	}
-	if data["cache_format_version"] != float64(1) {
-		t.Fatalf("cache_format_version = %#v, want 1", data["cache_format_version"])
-	}
-	wantDebugPrefix := "No keys found in " + cachePath + ". Detail:"
-	wantDebugDetail := "cached data is nil"
-	foundDebug := false
-	for _, message := range debugMessages {
-		if strings.Contains(message, wantDebugPrefix) && strings.Contains(message, wantDebugDetail) {
-			foundDebug = true
-			break
-		}
-	}
-	if !foundDebug {
-		t.Fatalf("debug messages = %#v, want one containing %q and %q", debugMessages, wantDebugPrefix, wantDebugDetail)
-	}
-}
-
-func TestFactCache_resolveFactsWarnsWhenCorruptCacheCannotBeDeletedLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "ext_file.txt")
-	if err := os.WriteFile(cachePath, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	originalRemove := cacheRemove
-	cacheRemove = func(string) error { return os.ErrPermission }
-	t.Cleanup(func() {
-		cacheRemove = originalRemove
-	})
-	warnings := []string{}
-	logger := captureLogger(nil, &warnings, nil)
-
-	cache := NewFactCache(dir, []FactTTL{{Fact: "ext_file.txt", TTL: "1 hour"}}, nil, logger)
-	searched := []ResolvedFact{{Name: "my_external_fact", Type: "file", File: "/tmp/ext_file.txt"}}
-
-	remaining, cached := cache.ResolveFacts(searched)
-
-	if !reflect.DeepEqual(remaining, searched) {
-		t.Fatalf("remaining = %#v, want searched fact", remaining)
-	}
-	if len(cached) != 0 {
-		t.Fatalf("cached = %#v, want none", cached)
-	}
-	if len(warnings) != 1 {
-		t.Fatalf("warnings = %#v, want one warning", warnings)
-	}
-	if !strings.Contains(warnings[0], "Could not delete cache: ") {
-		t.Fatalf("warning = %q, want cache delete warning", warnings[0])
-	}
-}
-
-func TestFactCache_readCacheRejectsWrongFormatVersion(t *testing.T) {
-	dir := t.TempDir()
-	cachePath := filepath.Join(dir, "operating system")
-	writeJSONFile(t, cachePath, map[string]any{
-		"cache_format_version": float64(2),
-		"os":                   "Ubuntu",
-	})
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, discardLog())
-
-	got, ok := cache.readCache("operating system")
-	if ok || got != nil {
-		t.Fatalf("readCache() = %#v, %v; want nil false", got, ok)
-	}
-	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
-		t.Fatalf("cache file stat err = %v, want removed", err)
-	}
-}
-
-func TestCacheDataHasKeyMatchingFactFallsBackToContainsForInvalidPattern(t *testing.T) {
-	data := map[string]any{"site[role": "web"}
-
-	if !cacheDataHasKeyMatchingFact(data, "[") {
-		t.Fatal("cacheDataHasKeyMatchingFact() = false, want invalid regexp to match by contains")
-	}
-	if cacheDataHasKeyMatchingFact(data, "missing[") {
-		t.Fatal("cacheDataHasKeyMatchingFact() = true, want false for missing literal")
-	}
-	regexpData := map[string]any{"site-role": "web"}
-	if !cacheDataHasKeyMatchingFact(regexpData, `site.*role`) {
-		t.Fatal("cacheDataHasKeyMatchingFact() = false, want valid regexp to match")
 	}
 }
 

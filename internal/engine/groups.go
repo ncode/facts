@@ -278,6 +278,43 @@ func pruneDottedValue(value any, parts []string) any {
 		if childMap, ok := v[parts[0]].(map[string]any); ok && len(childMap) == 0 {
 			delete(v, parts[0])
 		}
+	case map[any]any:
+		for key, child := range v {
+			if fmt.Sprint(key) != parts[0] {
+				continue
+			}
+			if len(parts) == 1 {
+				delete(v, key)
+			} else {
+				v[key] = pruneDottedValue(child, parts[1:])
+			}
+		}
+	case []any:
+		if index, ok := factIndex(parts[0], len(v)); ok {
+			if len(parts) == 1 {
+				v[index] = nil
+			} else {
+				v[index] = pruneDottedValue(v[index], parts[1:])
+			}
+		}
+	case []int:
+		return maskTypedArray(v, parts)
+	case []string:
+		return maskTypedArray(v, parts)
 	}
 	return value
+}
+
+func maskTypedArray[T int | string](values []T, parts []string) any {
+	index, ok := factIndex(parts[0], len(values))
+	if !ok || len(parts) != 1 {
+		return values
+	}
+	masked := make([]any, len(values))
+	for i, value := range values {
+		if i != index {
+			masked[i] = value
+		}
+	}
+	return masked
 }

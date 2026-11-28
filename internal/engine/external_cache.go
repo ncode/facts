@@ -3,17 +3,20 @@ package engine
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
+	"strconv"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
-const externalCacheVersion = 1
+const externalCacheVersion = 2
 
 type externalCacheWrite struct {
 	path  string
@@ -26,8 +29,8 @@ type externalSourceCache struct {
 }
 
 type externalCachedFact struct {
-	Name  string `yaml:"name"`
-	Value any    `yaml:"value"`
+	Name  string    `yaml:"name"`
+	Value yaml.Node `yaml:"value"`
 }
 
 func (fc *FactCache) externalSourcePath(source string, disabled map[string]bool) (string, time.Duration) {
@@ -42,13 +45,17 @@ func (fc *FactCache) externalSourcePath(source string, disabled map[string]bool)
 	if err != nil {
 		return "", 0
 	}
+	key := sha256.Sum256(fmt.Appendf(nil, "%q %q", absolute, cacheDisablePolicy(disabled)))
+	return filepath.Join(fc.dir, ".external", fmt.Sprintf("%x", key)), ttl
+}
+
+func cacheDisablePolicy(disabled map[string]bool) []string {
 	policy := make([]string, 0, len(disabled))
 	for name, blocked := range disabled {
 		policy = append(policy, fmt.Sprintf("%q=%t", name, blocked))
 	}
 	sort.Strings(policy)
-	key := sha256.Sum256(fmt.Appendf(nil, "%q %q", absolute, policy))
-	return filepath.Join(fc.dir, ".external", fmt.Sprintf("%x", key)), ttl
+	return policy
 }
 
 func readExternalSource(path string, ttl time.Duration) ([]ResolvedFact, bool) {
@@ -75,7 +82,11 @@ func readExternalSource(path string, ttl time.Duration) ([]ResolvedFact, bool) {
 		if fact.Name == "" || validateExternalString(fact.Name) != nil {
 			return nil, false
 		}
-		facts = append(facts, ResolvedFact{Name: fact.Name, Value: fact.Value, Type: "external"})
+		value, err := decodeExternalCacheValue(&fact.Value)
+		if err != nil || CustomValueContainsNullByte(value) {
+			return nil, false
+		}
+		facts = append(facts, ResolvedFact{Name: fact.Name, Value: value, Type: "external"})
 	}
 	return facts, true
 }
@@ -83,7 +94,11 @@ func readExternalSource(path string, ttl time.Duration) ([]ResolvedFact, bool) {
 func (fc *FactCache) writeExternalSource(write externalCacheWrite) error {
 	entry := externalSourceCache{Version: externalCacheVersion, Facts: make([]externalCachedFact, 0, len(write.facts))}
 	for _, fact := range write.facts {
-		entry.Facts = append(entry.Facts, externalCachedFact{Name: fact.Name, Value: fact.Value})
+		node, err := encodeExternalCacheValue(fact.Value)
+		if err != nil {
+			return err
+		}
+		entry.Facts = append(entry.Facts, externalCachedFact{Name: fact.Name, Value: *node})
 	}
 	data, err := yaml.Marshal(entry)
 	if err != nil {
@@ -100,4 +115,112 @@ func (fc *FactCache) writeExternalSource(write externalCacheWrite) error {
 		return nil
 	}
 	return err
+}
+
+func encodeExternalCacheValue(value any) (*yaml.Node, error) {
+	node := new(yaml.Node)
+	switch v := value.(type) {
+	case int:
+		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!int", Value: strconv.Itoa(v)}
+	case int64:
+		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!int64", Value: strconv.FormatInt(v, 10)}
+	case uint64:
+		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!uint64", Value: strconv.FormatUint(v, 10)}
+	case float64:
+		*node = yaml.Node{Kind: yaml.ScalarNode, Tag: "!float64", Value: strconv.FormatFloat(v, 'g', -1, 64)}
+	case []any:
+		node.Kind, node.Tag = yaml.SequenceNode, "!!seq"
+		for _, item := range v {
+			child, err := encodeExternalCacheValue(item)
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, child)
+		}
+	case map[string]any, map[any]any:
+		node.Kind, node.Tag = yaml.MappingNode, "!!map"
+		items := reflect.ValueOf(v).MapRange()
+		for items.Next() {
+			key, err := encodeExternalCacheValue(items.Key().Interface())
+			if err != nil {
+				return nil, err
+			}
+			child, err := encodeExternalCacheValue(items.Value().Interface())
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, key, child)
+		}
+	default:
+		if err := node.Encode(value); err != nil {
+			return nil, err
+		}
+	}
+	return node, nil
+}
+
+func decodeExternalCacheValue(node *yaml.Node) (any, error) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		switch node.Tag {
+		case "!int":
+			return strconv.Atoi(node.Value)
+		case "!int64":
+			return strconv.ParseInt(node.Value, 10, 64)
+		case "!uint64":
+			return strconv.ParseUint(node.Value, 10, 64)
+		case "!float64":
+			return strconv.ParseFloat(node.Value, 64)
+		default:
+			var value any
+			err := node.Decode(&value)
+			return value, err
+		}
+	case yaml.SequenceNode:
+		list := make([]any, len(node.Content))
+		for i, child := range node.Content {
+			value, err := decodeExternalCacheValue(child)
+			if err != nil {
+				return nil, err
+			}
+			list[i] = value
+		}
+		return list, nil
+	case yaml.MappingNode:
+		return decodeExternalCacheMap(node.Content)
+	}
+	return nil, errors.New("invalid cached external value")
+}
+
+func decodeExternalCacheMap(nodes []*yaml.Node) (any, error) {
+	if len(nodes)%2 != 0 {
+		return nil, errors.New("invalid cached external map")
+	}
+	values := make(map[any]any, len(nodes)/2)
+	allStrings := true
+	for i := 0; i < len(nodes); i += 2 {
+		key, err := decodeExternalCacheValue(nodes[i])
+		if err != nil || key != nil && !reflect.TypeOf(key).Comparable() {
+			return nil, errors.New("invalid cached external map key")
+		}
+		if _, exists := values[key]; exists {
+			return nil, errors.New("duplicate cached external map key")
+		}
+		if _, ok := key.(string); !ok {
+			allStrings = false
+		}
+		child, err := decodeExternalCacheValue(nodes[i+1])
+		if err != nil {
+			return nil, err
+		}
+		values[key] = child
+	}
+	if !allStrings {
+		return values, nil
+	}
+	strings := make(map[string]any, len(values))
+	for key, value := range values {
+		strings[key.(string)] = value
+	}
+	return strings, nil
 }

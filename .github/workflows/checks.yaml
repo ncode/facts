@@ -13,6 +13,38 @@ permissions:
   contents: read
 
 jobs:
+  bsd_sizes_32_bit:
+    runs-on: ubuntu-latest
+    name: BSD sizing fixtures with 32-bit integers
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run BSD sizing fixtures
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: '386'
+          FACTS_EXPECT_32BIT: '1'
+        run: |
+          overlay="$(mktemp)"
+          trap 'rm -f "$overlay"' EXIT
+          # Older platform fixtures include 64-bit-only int literals.
+          python3 - "$overlay" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          engine = Path("internal/engine").resolve()
+          disabled = {str(path): "" for path in engine.glob("*_test.go")
+                      if path.name != "bsd_sizes_test.go"}
+          Path(sys.argv[1]).write_text(json.dumps({"Replace": disabled}))
+          PY
+          go test -overlay "$overlay" ./internal/engine -run '^TestBSDSizing$' -count=1
+
   go_checks:
     runs-on: ubuntu-latest
     name: gofmt, go vet, and tidy

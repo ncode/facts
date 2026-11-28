@@ -159,7 +159,7 @@ facts : {
 `)
 
 	eng, err := New(
-		WithCache(),
+		WithCache(), WithCacheNamespace("fixture"),
 		WithConfigFile(configPath),
 		WithFact("cache_probe", func(context.Context) (any, error) { return "cached", nil }),
 	)
@@ -176,7 +176,7 @@ facts : {
 	if _, err := first.Value("blocked_probe"); !errors.Is(err, ErrFactNotFound) {
 		t.Fatalf("first Value(blocked_probe) err = %v, want ErrFactNotFound", err)
 	}
-	if _, err := os.Stat(filepath.Join(cacheDir, "cache_probe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cacheDir, ".members")); !os.IsNotExist(err) {
 		t.Fatalf("cache file after first Discover stat err = %v, want not exist", err)
 	}
 
@@ -197,9 +197,8 @@ facts : {
 	if got, err := second.Value("blocked_probe"); err != nil || got != "visible" {
 		t.Fatalf("second Value(blocked_probe) = %#v, %v, want visible", got, err)
 	}
-	data := readCacheFile(t, filepath.Join(cacheDir, "cache_probe"))
-	if data["cache_probe"] != "cached" {
-		t.Fatalf("cached cache_probe = %#v, want cached", data["cache_probe"])
+	if value := readOnlyNamedCacheValue(t, cacheDir); value != "cached" {
+		t.Fatalf("cached cache_probe = %#v, want cached", value)
 	}
 }
 

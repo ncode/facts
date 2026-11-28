@@ -24,9 +24,10 @@ var ErrFactNotFound = errors.New("fact not found")
 // fields in custom fact values are preserved by shallow value copy and are
 // outside the deep-clone guarantee.
 type Snapshot struct {
-	facts      []ResolvedFact
-	tree       map[string]any
-	projection *Projection
+	facts           []ResolvedFact
+	tree            map[string]any
+	projection      *Projection
+	dottedSelection []ResolvedFact
 }
 
 func newSnapshot(facts []ResolvedFact, log *slog.Logger) *Snapshot {
@@ -87,7 +88,13 @@ func (sn *Snapshot) All() iter.Seq2[string, any] {
 // Snapshot's selected facts. Its dotted-fact mode is independent from the
 // canonical non-force-dot Projection retained for Snapshot queries.
 func (sn *Snapshot) OutputProjection(includeTypedDotted bool) *Projection {
-	return NewProjection(cloneFacts(sn.facts), includeTypedDotted)
+	facts := sn.facts
+	if includeTypedDotted && sn.dottedSelection != nil {
+		facts = sn.dottedSelection
+	}
+	projection := NewProjection(cloneFacts(facts), includeTypedDotted)
+	projection.disabled = sn.projection.disabled
+	return projection
 }
 
 func cloneFacts(facts []ResolvedFact) []ResolvedFact {

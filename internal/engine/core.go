@@ -253,7 +253,7 @@ func formatByteNumber(number float64, original string) string {
 	return strconv.FormatFloat(number, 'f', -1, 64)
 }
 
-func memoryCapacity(used, total int) string {
+func memoryCapacity[T int | int64](used, total T) string {
 	if total <= 0 || used <= 0 {
 		return "0.00%"
 	}
@@ -273,19 +273,19 @@ type memorySwapFactValues struct {
 
 // memorySwapValues omits the whole swap subtree when there is no swap
 // (zero total bytes), matching Ruby Facter on every platform.
-func memorySwapValues(totalBytes, availableBytes int) memorySwapFactValues {
+func memorySwapValues[T int | int64](totalBytes, availableBytes T) memorySwapFactValues {
 	if totalBytes <= 0 {
 		return memorySwapFactValues{}
 	}
 	usedBytes := max(0, totalBytes-availableBytes)
 	return memorySwapFactValues{
 		available:      bytesToHumanReadable(availableBytes),
-		availableBytes: availableBytes,
+		availableBytes: integerFact(int64(availableBytes)),
 		capacity:       memoryCapacity(usedBytes, totalBytes),
 		total:          bytesToHumanReadable(totalBytes),
-		totalBytes:     totalBytes,
+		totalBytes:     integerFact(int64(totalBytes)),
 		used:           bytesToHumanReadable(usedBytes),
-		usedBytes:      usedBytes,
+		usedBytes:      integerFact(int64(usedBytes)),
 	}
 }
 

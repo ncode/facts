@@ -172,6 +172,7 @@ func TestParseConfig_collectsRepeatedDirectoryEntries(t *testing.T) {
 	content := `global : {
   external-dir : [ "/first/external" ],
 }
+
 cli : {
   external-dir : [ "/second/external" ],
 }`
@@ -185,6 +186,30 @@ cli : {
 	}
 	if want := []string{"/first/external", "/second/external"}; !reflect.DeepEqual(got.ExternalDirs, want) {
 		t.Fatalf("ExternalDirs = %#v, want %#v", got.ExternalDirs, want)
+	}
+}
+
+func TestParseConfig_ignoresKeysInUnknownSectionsAndQuotedValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "facts.conf")
+	data := `global
+: {
+  note : "Example no-external-facts : true and external-dir : [wrong]"
+  external-dir
+  : ["/example [dev]/facts", C:/example/facts]
+}
+facts : { disable : [] }
+unknown : { disable : [packages] }
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseConfig(path, discardLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NoExternalFacts || len(got.Disabled) != 0 ||
+		!reflect.DeepEqual(got.ExternalDirs, []string{"/example [dev]/facts", "C:/example/facts"}) {
+		t.Errorf("config = %+v, want two complete paths with neither disable setting active", got)
 	}
 }
 

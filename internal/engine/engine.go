@@ -35,6 +35,8 @@ type EngineConfig struct {
 	// UseCache opts into the persistent fact cache with facter.conf TTL
 	// semantics.
 	UseCache bool
+	// CacheNamespace scopes named caching of library-supplied facts.
+	CacheNamespace string
 	// SystemDefaults selects full CLI-equivalent system-following behavior:
 	// the default config file (facts.conf first, facter.conf second),
 	// default external fact directories (facts-native locations first), and
@@ -185,19 +187,11 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 
 	finish := func() (*Snapshot, error) {
 		facts = FilterDisabledFacts(facts, plan.disabledFacts)
-		if len(plan.queries) > 0 {
-			facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-		}
 		if cache != nil && ctx.Err() == nil {
-			remaining, cached := cache.ResolveFacts(facts)
-			cached = FilterDisabledFacts(cached, plan.disabledFacts)
-			if err := cache.CacheFacts(remaining); err != nil {
+			if err := cache.applyNamedCache(ctx, facts, e.cfg.CacheNamespace, e.cfg.CLICompat, plan.disabledFacts); err != nil {
 				failures = append(failures, err)
 			}
-			facts = append(remaining, cached...)
-			if len(plan.queries) > 0 {
-				facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-			}
+			facts = FilterDisabledFacts(facts, plan.disabledFacts)
 			for _, write := range pendingExternal {
 				if ctx.Err() != nil {
 					break
@@ -210,7 +204,21 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 		}
-		return newSnapshot(facts, s.logger), errors.Join(failures...)
+		var dottedSelection []ResolvedFact
+		if len(plan.queries) > 0 {
+			if plan.includeTypedDotted {
+				projection := NewProjection(facts, true)
+				projection.disabled = plan.disabledFacts
+				dottedSelection = projection.selectFacts(plan.queries)
+			}
+			projection := NewProjection(facts, false)
+			projection.disabled = plan.disabledFacts
+			facts = projection.selectFacts(plan.queries)
+		}
+		snapshot := newSnapshot(facts, s.logger)
+		snapshot.projection.disabled = plan.disabledFacts
+		snapshot.dottedSelection = cloneFacts(dottedSelection)
+		return snapshot, errors.Join(failures...)
 	}
 
 	var externalFacts []ResolvedFact

@@ -2,15 +2,13 @@ package engine
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
-// Projection owns query selection and output projection over one set of
-// resolved facts. It centralizes the rules that Snapshot value lookup, the CLI
-// strict-mode path, and the formatter adapters previously reassembled
-// independently: reverse-precedence selection, wildcard matching, canonical
-// tree fallback for nested queries, dotted external/registered fact merge mode,
-// selected-query value extraction, and strict missing-query detection.
+// Projection owns query selection and output formatting over one set of
+// resolved facts. It uses the visible tree for exact and nested lookup and
+// handles wildcard matching, dotted merge modes, and strict missing queries.
 //
 // A Projection memoizes the canonical tree it builds for fallback digs, so
 // repeated lookups over one Projection do not rebuild the tree per call.
@@ -21,6 +19,7 @@ import (
 type Projection struct {
 	facts              []ResolvedFact
 	includeTypedDotted bool
+	disabled           map[string]bool
 
 	tree    map[string]any
 	treeSet bool
@@ -54,9 +53,8 @@ func (p *Projection) Collection() map[string]any {
 	return p.tree
 }
 
-// selectFacts returns one resolved fact per query, applying reverse-precedence
-// selection, wildcard matching, and canonical tree fallback. With no queries it
-// returns the backing facts unchanged, matching the full-output contract.
+// selectFacts resolves each query against the visible tree. With no queries it
+// returns the backing facts unchanged.
 func (p *Projection) selectFacts(queries []string) []ResolvedFact {
 	if len(queries) == 0 {
 		return p.facts
@@ -64,7 +62,12 @@ func (p *Projection) selectFacts(queries []string) []ResolvedFact {
 	collection := p.Collection()
 	selected := make([]ResolvedFact, 0, len(queries))
 	for _, query := range queries {
-		selected = append(selected, findFactIn(p.facts, collection, query))
+		query = strings.ToLower(query)
+		if p.queryDisabled(collection, query) {
+			selected = append(selected, missingFact(query))
+		} else {
+			selected = append(selected, findFactIn(p.facts, collection, query))
+		}
 	}
 	return selected
 }
@@ -182,22 +185,90 @@ func factsForQueries(facts []ResolvedFact) map[string]any {
 	return values
 }
 
-// findFactIn returns the resolved fact for query using a precomputed
-// collection for the nested-query fallback dig, so callers that already hold
-// the canonical tree do not rebuild it.
-func findFactIn(facts []ResolvedFact, collection map[string]any, query string) ResolvedFact {
-	query = strings.ToLower(query)
-	for i := len(facts) - 1; i >= 0; i-- {
-		fact := facts[i]
-		if factMatchesQuery(fact.Name, query) {
-			fact.UserQuery = query
-			return fact
+func (p *Projection) queryDisabled(tree map[string]any, query string) bool {
+	if len(p.disabled) == 0 {
+		return false
+	}
+	query = normalizedFactPath(tree, query)
+	for name, blocked := range p.disabled {
+		// Internally supplied false entries historically prune only descendants.
+		if (blocked || strings.Contains(name, ".")) && factHierarchyCovers(normalizedFactPath(tree, name), query) {
+			return true
 		}
 	}
-	if value, found := digValue(collection, strings.Split(query, ".")); found {
-		return ResolvedFact{Name: query, UserQuery: query, Value: value}
+	return false
+}
+
+func normalizedFactPath(tree map[string]any, path string) string {
+	parts := strings.Split(path, ".")
+	var value any = tree
+	start := 0
+	if _, nested := digValue(tree, parts); !nested {
+		prefix, child, found := factHierarchyMatch(path, func(name string) (any, bool) {
+			node, ok := tree[name]
+			return node, ok
+		})
+		if found {
+			start = strings.Count(prefix, ".") + 1
+			value = child
+		}
 	}
+	for i := start; i < len(parts); i++ {
+		part := parts[i]
+		if index, ok := arrayIndex(value, part); ok {
+			parts[i] = strconv.Itoa(index)
+		}
+		child, ok := factChild(value, part)
+		if !ok {
+			break
+		}
+		value = child
+	}
+	return strings.Join(parts, ".")
+}
+
+func missingFact(query string) ResolvedFact {
 	return ResolvedFact{Name: query, UserQuery: query, Type: "nil"}
+}
+
+// findFactIn selects from the visible tree and uses the original definitions
+// only for query forms that have no ordinary resolved path.
+func findFactIn(facts []ResolvedFact, collection map[string]any, query string) ResolvedFact {
+	if value, ok := collection[query]; ok {
+		return ResolvedFact{Name: query, UserQuery: query, Value: value, flat: strings.Contains(query, ".")}
+	}
+	root, tail, nested := strings.Cut(query, ".")
+	if value, ok := collection[root]; nested && ok {
+		if _, found := digValue(value, strings.Split(tail, ".")); found {
+			return ResolvedFact{Name: root, UserQuery: query, Value: value}
+		}
+	}
+	// A literal flat key can itself contain a structured value.
+	if nested {
+		prefix, value, found := factHierarchyMatch(query, func(name string) (any, bool) {
+			child, ok := collection[name]
+			if ok && strings.Contains(name, ".") {
+				_, ok = digValue(child, strings.Split(strings.TrimPrefix(query, name+"."), "."))
+				return child, ok
+			}
+			return nil, false
+		})
+		if found {
+			return ResolvedFact{Name: prefix, UserQuery: query, Value: value, flat: true}
+		}
+	}
+	for i := len(facts) - 1; i >= 0; i-- {
+		fact := facts[i]
+		if fact.Name == query && fact.Value == nil && (fact.Type == "custom" || fact.Type == "external") {
+			return ResolvedFact{Name: query, UserQuery: query, Type: fact.Type}
+		}
+		if !nested && strings.Contains(fact.Name, ".*") && factMatchesQuery(fact.Name, query) {
+			if value, ok := collection[fact.Name]; ok {
+				return ResolvedFact{Name: fact.Name, UserQuery: query, Value: value, Type: fact.Type, flat: true}
+			}
+		}
+	}
+	return missingFact(query)
 }
 
 func factMatchesQuery(factName, query string) bool {
