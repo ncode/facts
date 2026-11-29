@@ -567,3 +567,115 @@ func TestDiscover_structuredWinnerAcrossSnapshotViews(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscover_nestedExternalMapWinsOverRegisteredChild(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "source.json", `{"os.release":{"major":"external","only_external":true},"os.sample":{"origin":"external"},"os.example.branch":{"origin":"external"}}`)
+	eng, err := New(
+		WithExternalDirs(dir),
+		WithFact("os.release", func(context.Context) (any, error) {
+			return map[string]any{"major": "registered"}, nil
+		}),
+		WithFact("os.release.registered_leaf", func(context.Context) (any, error) {
+			return "registered", nil
+		}),
+		WithFact("os.sample.registered_leaf", func(context.Context) (any, error) {
+			return "registered", nil
+		}),
+		WithFact("os.example", func(context.Context) (any, error) {
+			return map[string]any{"branch": map[string]any{"origin": "registered"}}, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"major": "external", "only_external": true}
+	for _, queries := range [][]string{nil, {"os.release", "os.sample", "os.example.branch"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := snap.Value("os.release"); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("Discover(%v) os.release = %#v, %v, want %#v", queries, got, err, want)
+		}
+		wantSample := map[string]any{"origin": "external"}
+		if got, err := snap.Value("os.sample"); err != nil || !reflect.DeepEqual(got, wantSample) {
+			t.Errorf("Discover(%v) os.sample = %#v, %v, want %#v", queries, got, err, wantSample)
+		}
+		if got, err := snap.Value("os.example.branch"); err != nil || !reflect.DeepEqual(got, wantSample) {
+			t.Errorf("Discover(%v) os.example.branch = %#v, %v, want %#v", queries, got, err, wantSample)
+		}
+	}
+}
+
+func TestDiscover_distinguishesFlatFactFromMixedCaseChild(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "source.json", `{"inventory":{"BuildID":"mixed"}}`)
+	eng, err := New(WithExternalDirs(dir), WithFact("inventory.buildid", func(context.Context) (any, error) {
+		return "flat", nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"Inventory.BuildID", "inventory.buildid"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"Inventory.BuildID": "mixed", "inventory.buildid": "flat"} {
+			if got, err := snap.Value(name); err != nil || got != want {
+				t.Errorf("Discover(%v) Value(%s) = %v, %v, want %s", queries, name, got, err, want)
+			}
+		}
+	}
+}
+
+func TestDiscover_queriesPreserveExactChildCase(t *testing.T) {
+	eng, err := New(WithFact("os.sample", func(context.Context) (any, error) {
+		return map[string]any{"BuildID": "mixed", "buildid": "lowercase"}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"OS.Sample.BuildID", "os.sample.buildid"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := As[string](snap, "OS.Sample.BuildID"); err != nil || got != "mixed" {
+			t.Errorf("Discover(%v) BuildID = %q, %v, want mixed", queries, got, err)
+		}
+		if got, err := snap.Value("os.sample.buildid"); err != nil || got != "lowercase" {
+			t.Errorf("Discover(%v) buildid = %v, %v, want lowercase", queries, got, err)
+		}
+	}
+}
+
+func TestDiscover_preservesTypedNilCollections(t *testing.T) {
+	eng, err := New(
+		WithFact("path", func(context.Context) (any, error) {
+			return map[string]any{"nil_map": map[string]string(nil), "empty_list": []any{}}, nil
+		}),
+		WithFact("os", func(context.Context) (any, error) { return []any(nil), nil }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path", "os")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := snap.Value("os")
+	if list, ok := value.([]any); err != nil || !ok || list != nil {
+		t.Errorf("Value(os) = %#v, %v, want typed nil list", value, err)
+	}
+	if got, err := As[[]any](snap, "os"); err != nil || got != nil {
+		t.Errorf("As(os) = %#v, %v, want nil list", got, err)
+	}
+	if got, err := As[map[string]any](snap, "path.nil_map"); err != nil || got != nil {
+		t.Errorf("As(path.nil_map) = %#v, %v, want nil map", got, err)
+	}
+	if got, err := As[[]any](snap, "path.empty_list"); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("As(path.empty_list) = %#v, %v, want non-nil empty list", got, err)
+	}
+}

@@ -97,7 +97,8 @@ Everything Ruby Facter documents for facter.conf:
 - `facts` also accepts the native `disable` key. Its presence takes precedence
   over `blocklist`, including when the disable list is empty.
 - `fact-groups`: custom group name to fact array (or single scalar fact);
-  quoted group names may contain spaces.
+  quoted group names may contain spaces. Disable controls match group names
+  and their member fact names case-insensitively.
 - Key/value separators `:` and `=`; trailing commas; `#` and `//` comments
   (including inline); repeated keys across sections are collected in
   document order (e.g. `external-dir` in both `global` and `cli`).

@@ -430,3 +430,23 @@ func TestRun_configBlocklistLegacyIsInert(t *testing.T) {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
 	}
 }
+
+func TestRun_queryPreservesVisibleChildCase(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"BuildID":"mixed","buildid":"lowercase"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err := Run(&stdout, &stderr, []string{"--no-cache", "--external-dir", dir, "--json", "path.BuildID", "path.buildid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["path.BuildID"] != "mixed" || got["path.buildid"] != "lowercase" {
+		t.Errorf("queries = %#v, want both case-distinct keys", got)
+	}
+}

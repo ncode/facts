@@ -95,6 +95,9 @@ type jsonVisit struct {
 func jsonValueOnPath(value any, active map[jsonVisit]bool) (any, error) {
 	rv := reflect.ValueOf(value)
 	if rv.Kind() == reflect.Map || rv.Kind() == reflect.Slice {
+		if rv.IsNil() {
+			return nil, nil
+		}
 		visit := jsonVisit{rv.Type(), rv.Pointer(), rv.Len()}
 		if active[visit] {
 			return nil, fmt.Errorf("cyclic value of type %T", value)

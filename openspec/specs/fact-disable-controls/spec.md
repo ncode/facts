@@ -158,3 +158,13 @@ Matching a disabled entry against an external basename SHALL use the same case f
 - **WHEN** an effective disable entry matches the external basename after case folding
 - **THEN** discovery MUST skip that file in cold and warm runs even when the basename contains uppercase letters
 - **AND** clearing the disabled set through `--no-block` MUST restore the file's ordinary eligibility
+
+### Requirement: Disable groups use canonical spelling
+
+Fact-group expansion SHALL use case-insensitive matching for the configured group name and canonical fact names for its members, consistently for CLI, environment, and configuration inputs.
+
+#### Scenario: Mixed-case group and member
+
+- **WHEN** an operator disables a group whose declared name or member uses uppercase letters
+- **THEN** the same canonical facts MUST be disabled as for the lowercase spelling
+- **AND** a mixed-case child matched by a disabled group member MUST be pruned from its parent

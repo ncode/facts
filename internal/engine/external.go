@@ -349,6 +349,23 @@ func environmentFactName(name string) (factName string, native, ok bool) {
 	return "", false, false
 }
 
+// HasExternalEnvFact reports whether an environment entry can supply the fact.
+func HasExternalEnvFact(environ []string, fact string) bool {
+	if strings.EqualFold(fact, reservedDisableControlName) {
+		return false
+	}
+	for _, entry := range environ {
+		name, _, assigned := strings.Cut(entry, "=")
+		if !assigned || name == externalFactResolutionEnv {
+			continue
+		}
+		if candidate, _, ok := environmentFactName(name); ok && strings.EqualFold(candidate, fact) {
+			return true
+		}
+	}
+	return false
+}
+
 func isRubyWord(s string) bool {
 	if s == "" {
 		return false

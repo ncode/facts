@@ -239,3 +239,12 @@ YAML and HOCON output SHALL preserve the shape of resolved maps and arrays, incl
 
 - **WHEN** a map contains a string key that a YAML consumer would otherwise interpret as a date, number, boolean, or null
 - **THEN** the key MUST parse as the original string
+
+### Requirement: Version queries honor external environment facts
+
+A single facterversion query SHALL honor the same external environment precedence as an ordinary discovery when external facts are enabled.
+
+#### Scenario: No default external directories
+
+- **WHEN** an enabled environment source supplies facterversion and the operator queries only that fact
+- **THEN** the value MUST agree with the same fact in a multi-query result

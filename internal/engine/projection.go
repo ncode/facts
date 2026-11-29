@@ -63,9 +63,8 @@ func (p *Projection) selectFacts(queries []string) []ResolvedFact {
 	collection := p.Collection()
 	selected := make([]ResolvedFact, 0, len(queries))
 	for _, query := range queries {
-		query = strings.ToLower(query)
-		if p.queryDisabled(collection, query) {
-			selected = append(selected, missingFact(query))
+		if folded := strings.ToLower(query); p.queryDisabled(collection, folded) {
+			selected = append(selected, missingFact(folded))
 		} else {
 			selected = append(selected, findFactIn(p.facts, collection, query))
 		}
@@ -263,40 +262,78 @@ func missingFact(query string) ResolvedFact {
 // only for query forms that have no ordinary resolved path.
 func findFactIn(facts []ResolvedFact, collection map[string]any, query string) ResolvedFact {
 	if value, ok := collection[query]; ok {
-		return ResolvedFact{Name: query, UserQuery: query, Value: value, flat: strings.Contains(query, "."), present: value == nil}
+		return literalQueryFact(query, value)
 	}
-	root, tail, nested := strings.Cut(query, ".")
-	if value, ok := collection[root]; nested && ok {
-		if _, found := digValue(value, strings.Split(tail, ".")); found {
-			return ResolvedFact{Name: root, UserQuery: query, Value: value}
-		}
+	folded := strings.ToLower(query)
+	nestedFact, found := findNestedQueryFact(collection, query)
+	// A case-sensitive child outranks an alias obtained by folding the
+	// whole query. Exact literal keys were already handled above.
+	if value, ok := collection[folded]; ok && (!found || nestedFact.UserQuery == folded) {
+		return literalQueryFact(folded, value)
 	}
-	// A literal flat key can itself contain a structured value.
-	if nested {
-		prefix, value, found := factHierarchyMatch(query, func(name string) (any, bool) {
-			child, ok := collection[name]
-			if ok && strings.Contains(name, ".") {
-				_, ok = digValue(child, strings.Split(strings.TrimPrefix(query, name+"."), "."))
-				return child, ok
-			}
-			return nil, false
-		})
-		if found {
-			return ResolvedFact{Name: prefix, UserQuery: query, Value: value, flat: true}
-		}
+	if found {
+		return nestedFact
 	}
 	for i := len(facts) - 1; i >= 0; i-- {
 		fact := facts[i]
-		if fact.Name == query && fact.Value == nil && (fact.Type == "custom" || fact.Type == "external") {
-			return ResolvedFact{Name: query, UserQuery: query, Type: fact.Type}
+		if fact.Name == folded && fact.Value == nil && (fact.Type == "custom" || fact.Type == "external") {
+			return ResolvedFact{Name: folded, UserQuery: folded, Type: fact.Type}
 		}
-		if !nested && strings.Contains(fact.Name, ".*") && factMatchesQuery(fact.Name, query) {
+		if !strings.Contains(folded, ".") && strings.Contains(fact.Name, ".*") && factMatchesQuery(fact.Name, folded) {
 			if value, ok := collection[fact.Name]; ok {
-				return ResolvedFact{Name: fact.Name, UserQuery: query, Value: value, Type: fact.Type, flat: true}
+				return ResolvedFact{Name: fact.Name, UserQuery: folded, Value: value, Type: fact.Type, flat: true}
 			}
 		}
 	}
-	return missingFact(query)
+	return missingFact(folded)
+}
+
+func literalQueryFact(name string, value any) ResolvedFact {
+	return ResolvedFact{Name: name, UserQuery: name, Value: value, flat: strings.Contains(name, "."), present: value == nil}
+}
+
+func findNestedQueryFact(collection map[string]any, query string) (ResolvedFact, bool) {
+	root, tail, nested := strings.Cut(query, ".")
+	if !nested {
+		return ResolvedFact{}, false
+	}
+	root = strings.ToLower(root)
+	if value, ok := collection[root]; ok {
+		if path, found := queryChildPath(value, tail); found {
+			return ResolvedFact{Name: root, UserQuery: root + "." + path, Value: value}, true
+		}
+	}
+	// A literal flat key can itself contain a structured value.
+	_, fact, found := factHierarchyMatch(query, func(name string) (ResolvedFact, bool) {
+		key := strings.ToLower(name)
+		child, ok := collection[key]
+		if ok && name != query && strings.Contains(name, ".") {
+			if path, found := queryChildPath(child, strings.TrimPrefix(query, name+".")); found {
+				return ResolvedFact{Name: key, UserQuery: key + "." + path, Value: child, flat: true}, true
+			}
+		}
+		return ResolvedFact{}, false
+	})
+	return fact, found
+}
+
+func queryChildPath(value any, tail string) (string, bool) {
+	parts := strings.Split(tail, ".")
+	for i, part := range parts {
+		child, ok := factChild(value, part)
+		if !ok {
+			parts[i] = strings.ToLower(part)
+			if parts[i] == part {
+				return "", false
+			}
+			child, ok = factChild(value, parts[i])
+			if !ok {
+				return "", false
+			}
+		}
+		value = child
+	}
+	return strings.Join(parts, "."), true
 }
 
 func factMatchesQuery(factName, query string) bool {

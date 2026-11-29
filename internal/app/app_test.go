@@ -33,6 +33,24 @@ func TestRun_version(t *testing.T) {
 	}
 }
 
+func TestRun_facterversionQueryHonorsEnvironmentWithoutDirectories(t *testing.T) {
+	t.Setenv("FACTS_FACTERVERSION", "native override")
+	t.Setenv("FACTER_FACTERVERSION", "compat override")
+	for _, queries := range [][]string{{"facterversion"}, {"facterversion", "os.name"}} {
+		var stdout, stderr bytes.Buffer
+		if err := Run(&stdout, &stderr, append([]string{"--no-cache", "--json"}, queries...)); err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["facterversion"] != "native override" {
+			t.Errorf("Run(%v) facterversion = %#v, want native override", queries, got["facterversion"])
+		}
+	}
+}
+
 func TestRun_shortVersion(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 

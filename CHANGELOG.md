@@ -74,6 +74,12 @@
 
 ### Fixed
 
+- Nested external maps keep precedence over registered children. Queries
+  reach case-sensitive child keys, and Go snapshots preserve typed nil
+  collections.
+- Disable controls match configured group names and their members without
+  regard to case. Single `facterversion` queries honor environment overrides.
+
 - Linux reports the kernel release without requiring an installed `uname`
   command. The schema allows rolling distributions to omit release numbers.
 - Concurrent discoveries share outstanding filesystem capacity probes for

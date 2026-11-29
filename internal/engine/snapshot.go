@@ -309,6 +309,9 @@ func (c *customValueCopy) normalize(value any) any {
 	case time.Time:
 		return v.Format(time.RFC3339)
 	case []any:
+		if v == nil {
+			return v
+		}
 		out := make([]any, len(v))
 		out = c.rememberContainer(rv, reflect.ValueOf(out)).Interface().([]any)
 		for i, item := range v {
@@ -317,6 +320,9 @@ func (c *customValueCopy) normalize(value any) any {
 		return out
 	}
 	if rv.Kind() == reflect.Map && rv.Type().Key().Kind() == reflect.String {
+		if rv.IsNil() {
+			return map[string]any(nil)
+		}
 		out := make(map[string]any, rv.Len())
 		out = c.rememberContainer(rv, reflect.ValueOf(out)).Interface().(map[string]any)
 		iter := rv.MapRange()

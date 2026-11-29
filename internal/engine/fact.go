@@ -65,7 +65,7 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
 	root := make(map[string]any, len(facts))
-	rootRanks := make(map[string]int)
+	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
 	winners := factWinnerIndexes(facts)
 	displaced := make(map[string]bool)
@@ -82,7 +82,7 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 		rank := sourceRank(fact)
 		if fact.Value == nil && !fact.present && !displaced[fact.Name] {
 			previous, found := digValue(root, parts)
-			if !found || previous == nil || rank < rootRanks[parts[0]] {
+			if !found || previous == nil || rank < pathRanks[parts[0]].highest {
 				// Standalone nil facts are queryable and omitted from whole-tree output.
 				continue
 			}
@@ -91,31 +91,59 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			root[fact.Name] = fact.Value
 			continue
 		}
-		if len(parts) == 1 && rank > rootRanks[fact.Name] {
+		previousRank, assembled := pathRanks[fact.Name]
+		replaceRoot := len(parts) == 1 && rank > previousRank.highest
+		_, stringMap := fact.Value.(map[string]any)
+		_, mixedMap := fact.Value.(map[any]any)
+		replaceNested := (stringMap || mixedMap) && rank > previousRank.highest
+		if replaceNested {
+			// An explicit ancestor supplies any child that has not been
+			// independently inserted. A sibling's rank does not own it.
+			_, ownerRank, _ := factHierarchyMatch(fact.Name, func(path string) (int, bool) {
+				rank := pathRanks[path]
+				return rank.origin, rank.explicit
+			})
+			replaceNested = rank > ownerRank
+		}
+		if replaceRoot {
 			// A source can redefine the root assembled from lower-tier children.
 			root[fact.Name] = fact.Value
-			rootRanks[fact.Name] = rank
-			continue
-		}
-		if len(parts) > 1 && fact.Type != "" && !includeTypedDotted {
-			if _, ok := root[parts[0]]; ok {
-				if !insert(root, parts, fact.Value) {
-					collisions = append(collisions, fact)
-				} else {
-					rootRanks[parts[0]] = max(rootRanks[parts[0]], rank)
-				}
+		} else {
+			if _, exists := root[parts[0]]; len(parts) > 1 && fact.Type != "" && !includeTypedDotted && !exists {
+				root[fact.Name] = fact.Value
 				continue
 			}
-			root[fact.Name] = fact.Value
-			continue
+			if !insert(root, parts, fact.Value, replaceNested) {
+				collisions = append(collisions, fact)
+				continue
+			}
 		}
-		if !insert(root, parts, fact.Value) {
-			collisions = append(collisions, fact)
-		} else {
-			rootRanks[parts[0]] = max(rootRanks[parts[0]], rank)
+		if assembled {
+			for name := range pathRanks {
+				if strings.HasPrefix(name, fact.Name+".") {
+					delete(pathRanks, name)
+				}
+			}
+		}
+		pathRanks[fact.Name] = factPathRank{highest: rank, origin: rank, explicit: true}
+		for path := fact.Name; ; {
+			i := strings.LastIndexByte(path, '.')
+			if i < 0 {
+				break
+			}
+			path = path[:i]
+			ancestor := pathRanks[path]
+			ancestor.highest = max(ancestor.highest, rank)
+			pathRanks[path] = ancestor
 		}
 	}
 	return root, collisions
+}
+
+type factPathRank struct {
+	highest  int
+	origin   int
+	explicit bool
 }
 
 func sourceRank(fact ResolvedFact) int {
@@ -146,12 +174,12 @@ func valueForQuery(fact ResolvedFact) (any, bool) {
 	return digValue(fact.Value, strings.Split(strings.TrimPrefix(query, fact.Name+"."), "."))
 }
 
-func insert(root map[string]any, parts []string, value any) bool {
+func insert(root map[string]any, parts []string, value any, replaceMap bool) bool {
 	if len(parts) == 0 {
 		return false
 	}
 	if len(parts) == 1 {
-		if _, ok := root[parts[0]].(map[string]any); ok && value != nil {
+		if _, ok := root[parts[0]].(map[string]any); ok && value != nil && !replaceMap {
 			return false
 		}
 		root[parts[0]] = value
@@ -169,7 +197,7 @@ func insert(root map[string]any, parts []string, value any) bool {
 	if next == nil {
 		next = make(map[string]any)
 	}
-	if !insert(next, parts[1:], value) {
+	if !insert(next, parts[1:], value, replaceMap) {
 		return false
 	}
 	root[parts[0]] = next

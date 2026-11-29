@@ -32,14 +32,15 @@ func MergeFactGroups(defaults, configured []FactGroup) []FactGroup {
 	merged := append([]FactGroup(nil), defaults...)
 	indexes := make(map[string]int, len(merged))
 	for i, group := range merged {
-		indexes[group.Name] = i
+		indexes[strings.ToLower(group.Name)] = i
 	}
 	for _, group := range configured {
-		if index, ok := indexes[group.Name]; ok {
+		key := strings.ToLower(group.Name)
+		if index, ok := indexes[key]; ok {
 			merged[index] = group
 			continue
 		}
-		indexes[group.Name] = len(merged)
+		indexes[key] = len(merged)
 		merged = append(merged, group)
 	}
 	return merged
@@ -176,14 +177,15 @@ func DisabledFactsWithGroups(entries []string, configured []FactGroup) map[strin
 	disabled := make(map[string]bool)
 	groups := MergeFactGroups(BuiltinFactGroups(), configured)
 	for _, entry := range entries {
+		entry = strings.ToLower(entry)
 		matchedGroup := false
 		for _, group := range groups {
-			if group.Name != entry {
+			if !strings.EqualFold(group.Name, entry) {
 				continue
 			}
 			matchedGroup = true
 			for _, fact := range group.Facts {
-				disabled[fact] = true
+				disabled[strings.ToLower(fact)] = true
 			}
 		}
 		if !matchedGroup {
@@ -232,10 +234,11 @@ func FilterDisabledFacts(facts []ResolvedFact, disabled map[string]bool) []Resol
 	}
 	filtered := make([]ResolvedFact, 0, len(facts))
 	for _, fact := range facts {
-		if factDisabled(fact.Name, disabled) {
+		name := strings.ToLower(fact.Name)
+		if factDisabled(name, disabled) {
 			continue
 		}
-		fact.Value = pruneDisabledDescendants(fact.Name, fact.Value, disabled)
+		fact.Value = pruneDisabledDescendants(name, fact.Value, disabled)
 		filtered = append(filtered, fact)
 	}
 	return filtered
@@ -271,21 +274,24 @@ func pruneDottedValue(value any, parts []string) any {
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		if len(parts) == 1 {
-			delete(v, parts[0])
-			return v
-		}
-		child, ok := v[parts[0]]
-		if !ok {
-			return v
-		}
-		v[parts[0]] = pruneDottedValue(child, parts[1:])
-		if childMap, ok := v[parts[0]].(map[string]any); ok && len(childMap) == 0 {
-			delete(v, parts[0])
+		for key, child := range v {
+			if !strings.EqualFold(key, parts[0]) {
+				continue
+			}
+			if len(parts) == 1 {
+				delete(v, key)
+				continue
+			}
+			child = pruneDottedValue(child, parts[1:])
+			if childMap, ok := child.(map[string]any); ok && len(childMap) == 0 {
+				delete(v, key)
+			} else {
+				v[key] = child
+			}
 		}
 	case map[any]any:
 		for key, child := range v {
-			if fmt.Sprint(key) != parts[0] {
+			if !strings.EqualFold(fmt.Sprint(key), parts[0]) {
 				continue
 			}
 			if len(parts) == 1 {
