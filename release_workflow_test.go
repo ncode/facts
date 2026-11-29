@@ -1,7 +1,9 @@
 package facts
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,85 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestMakeDistChecksumsCoverSelectedArchives(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("release packaging uses a POSIX shell and GNU Make")
+	}
+	for _, tool := range []string{"make", "tar", "zip"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is unavailable", tool)
+		}
+	}
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		if _, err := exec.LookPath("shasum"); err != nil {
+			t.Skip("no SHA-256 checksum command")
+		}
+	}
+	builder := filepath.Join(t.TempDir(), "build-fixture")
+	script := `#!/bin/sh
+if [ "$GOOS" = "$FACTS_DIST_TEST_FAIL_OS" ]; then
+	exit 1
+fi
+while [ "$#" -gt 1 ]; do
+	if [ "$1" = "-o" ]; then
+		printf '%s\n' "$GOOS/$GOARCH" > "$2"
+		exit $?
+	fi
+	shift
+done
+exit 1
+`
+	if err := os.WriteFile(builder, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dist := func(t *testing.T, dir, targets string) ([]byte, error) {
+		t.Helper()
+		return exec.CommandContext(t.Context(), "make", "dist", "VERSION=fixture",
+			"GO="+builder, "DIST_DIR="+dir, "DIST_TARGETS="+targets).CombinedOutput()
+	}
+	check := func(t *testing.T, dir, target, archive string) {
+		t.Helper()
+		if out, err := dist(t, dir, target); err != nil {
+			t.Fatalf("make dist (%s): %v\n%s", target, err, out)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, archive))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Fields(string(manifest))
+		want := []string{fmt.Sprintf("%x", sha256.Sum256(data)), archive}
+		if !slices.Equal(got, want) {
+			t.Errorf("SHA256SUMS = %v, want %v", got, want)
+		}
+	}
+
+	const linux = "facts-fixture-linux-amd64.tar.gz"
+	const windows = "facts-fixture-windows-amd64.zip"
+	t.Run("Linux only", func(t *testing.T) { check(t, t.TempDir(), "linux/amd64", linux) })
+	t.Run("Windows only", func(t *testing.T) { check(t, t.TempDir(), "windows/amd64", windows) })
+	t.Run("reuse", func(t *testing.T) {
+		dir := t.TempDir()
+		if out, err := dist(t, dir, "linux/amd64 windows/amd64"); err != nil {
+			t.Fatalf("initial distribution: %v\n%s", err, out)
+		}
+		check(t, dir, "windows/amd64", windows)
+		if _, err := os.Stat(filepath.Join(dir, linux)); err != nil {
+			t.Fatalf("existing Linux archive: %v", err)
+		}
+		t.Setenv("FACTS_DIST_TEST_FAIL_OS", "windows")
+		if _, err := dist(t, dir, "linux/amd64 windows/amd64"); err == nil {
+			t.Fatal("distribution succeeded after a failed build")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); !os.IsNotExist(err) {
+			t.Errorf("checksum manifest after failed build: %v, want absent", err)
+		}
+	})
+}
 
 type releaseWorkflowStep struct {
 	Name string

@@ -74,6 +74,9 @@
 
 ### Fixed
 
+- Distribution builds checksum exactly their selected archives, including
+  Linux-only and Windows-only builds in a reused output directory.
+
 - Cache TTL units are case-insensitive. The Go library reports unsupported
   units through its configured logger.
 

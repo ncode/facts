@@ -93,8 +93,11 @@ docs:
 # (internal/engine.Version) and reported by `facts --version`.
 dist:
 	@set -e; \
-	mkdir -p $(DIST_DIR); \
-	for target in $(DIST_TARGETS); do \
+	test -n "$(strip $(DIST_TARGETS))" || { echo "DIST_TARGETS is empty" >&2; exit 1; }; \
+	mkdir -p "$(DIST_DIR)"; \
+	rm -f "$(DIST_DIR)/SHA256SUMS"; \
+	set --; \
+	for target in $(sort $(DIST_TARGETS)); do \
 		goos=$${target%/*}; goarch=$${target#*/}; \
 		name="facts-$(VERSION)-$$goos-$$goarch"; \
 		bin=facts; \
@@ -105,15 +108,22 @@ dist:
 		echo "building $$name"; \
 		CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$$staging/$$bin" ./cmd/facts; \
 		if [ "$$goos" = windows ]; then \
-			rm -f "$(DIST_DIR)/$$name.zip"; \
-			(cd $(DIST_DIR) && zip -q -r "$$name.zip" "$$name"); \
+			archive="$$name.zip"; \
+			rm -f "$(DIST_DIR)/$$archive"; \
+			(cd "$(DIST_DIR)" && zip -q -r "$$archive" "$$name"); \
 		else \
-			tar -czf "$(DIST_DIR)/$$name.tar.gz" -C $(DIST_DIR) "$$name"; \
+			archive="$$name.tar.gz"; \
+			tar -czf "$(DIST_DIR)/$$archive" -C "$(DIST_DIR)" "$$name"; \
 		fi; \
+		set -- "$$@" "$$archive"; \
 		rm -rf "$$staging"; \
 	done; \
-	(cd $(DIST_DIR) && rm -f SHA256SUMS && $(SHA256) facts-$(VERSION)-*.tar.gz facts-$(VERSION)-*.zip > SHA256SUMS); \
-	cat $(DIST_DIR)/SHA256SUMS
+	(cd "$(DIST_DIR)"; \
+		manifest=$$(mktemp .SHA256SUMS.XXXXXXXX); \
+		trap 'rm -f "$$manifest"' 0; \
+		$(SHA256) "$$@" > "$$manifest"; \
+		mv "$$manifest" SHA256SUMS); \
+	cat "$(DIST_DIR)/SHA256SUMS"
 
 # install builds the host binary and installs it under PREFIX (default
 # /usr/local), honoring DESTDIR for staged installs.
