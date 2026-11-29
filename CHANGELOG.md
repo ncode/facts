@@ -74,6 +74,9 @@
 
 ### Fixed
 
+- Release publication now requires Linux container and distribution checks
+  to pass for the commit used to build the archives.
+
 - Linux discovery handles gateway-free default routes, retains ordinary mounts
   with names that start like special filesystem paths, and decodes escaped
   partition labels.

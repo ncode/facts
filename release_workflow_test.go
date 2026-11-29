@@ -98,6 +98,7 @@ type releaseWorkflowStep struct {
 	Name string
 	Run  string
 	With map[string]string
+	Env  map[string]string
 }
 
 type releaseWorkflowJob struct {
@@ -105,6 +106,7 @@ type releaseWorkflowJob struct {
 	Uses  string
 	With  map[string]string
 	Steps []releaseWorkflowStep
+	If    string
 }
 
 func readWorkflowJobs(t *testing.T, path string) map[string]releaseWorkflowJob {
@@ -221,4 +223,53 @@ func TestReleaseWorkflow_usesOneCommitAndRequiresNativeSuccess(t *testing.T) {
 		return
 	}
 	t.Fatal("missing artifact build step")
+}
+
+func TestReleaseWorkflow_requiresLinuxWorkloadsForThePinnedCommit(t *testing.T) {
+	release := readWorkflowJobs(t, ".github/workflows/release.yaml")
+	workloads := readWorkflowJobs(t, ".github/workflows/integration_tests.yaml")
+	caller := release["linux_workloads"]
+	if caller.Uses != "./.github/workflows/integration_tests.yaml" ||
+		caller.With["commit"] != "${{ needs.release_ref.outputs.commit }}" ||
+		!slices.Contains(workflowNeeds(t, caller), "release_ref") {
+		t.Fatal("Linux workloads must receive the resolved release commit")
+	}
+	dist := release["dist"]
+	if !slices.Contains(workflowNeeds(t, dist), "linux_workloads") || dist.If != "" {
+		t.Fatal("artifact publication must require successful Linux workloads")
+	}
+	gate := workloads["release_gate"]
+	needs := workflowNeeds(t, gate)
+	if gate.If != "${{ always() && inputs.commit != '' }}" || len(gate.Steps) != 1 || gate.Steps[0].Run == "" {
+		t.Fatal("the release workload gate must always inspect its job results on release calls")
+	}
+	step := gate.Steps[0]
+	for name, env := range map[string]string{"linux_container_tests": "CONTAINER_RESULT", "linux_distro_fact_tests": "DISTRO_RESULT"} {
+		job := workloads[name]
+		if !slices.Contains(needs, name) || step.Env[env] != "${{ needs."+name+".result }}" ||
+			len(job.Steps) == 0 || job.Steps[0].With["ref"] != "${{ inputs.commit || github.sha }}" {
+			t.Errorf("workload job %q must check out the pinned commit and gate publication", name)
+		}
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("workload gate execution needs a POSIX shell")
+	}
+	for _, test := range []struct {
+		container, distro string
+		wantSuccess       bool
+	}{
+		{"success", "success", true},
+		{"failure", "success", false},
+		{"success", "cancelled", false},
+		{"skipped", "success", false},
+		{"success", "", false},
+	} {
+		cmd := exec.CommandContext(t.Context(), sh, "-ec", step.Run)
+		cmd.Env = append(os.Environ(), "CONTAINER_RESULT="+test.container, "DISTRO_RESULT="+test.distro)
+		if out, err := cmd.CombinedOutput(); (err == nil) != test.wantSuccess {
+			t.Errorf("gate for %q and %q returned %v, %s", test.container, test.distro, err, out)
+		}
+	}
 }

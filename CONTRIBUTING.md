@@ -127,11 +127,12 @@ the repository.
 
 ## Release commit validation
 
-The release workflow resolves a single commit, runs the native test workflow
-against it, and builds the release archives from that same commit. The archives
-and checksums are attached only after the native jobs pass. The tap update
-follows successful attachment. To retry a failed or cancelled validation,
-rerun the release workflow for the same tag after resolving the failing check.
+The release workflow resolves a single commit and runs the native tests,
+Linux container tests, and Linux distribution checks against it. Once those
+checks pass, it builds and attaches the archives and checksums for that commit.
+The tap update follows successful attachment. To retry a failed or cancelled
+validation, rerun the release workflow for the same tag after resolving the
+failing check.
 A manually dispatched run builds and uploads workflow artifacts for validation.
 
 ## The change workflow

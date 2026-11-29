@@ -47,9 +47,16 @@ jobs:
     with:
       commit: ${{ needs.release_ref.outputs.commit }}
 
+  linux_workloads:
+    name: Validate the release commit in Linux workloads
+    needs: release_ref
+    uses: ./.github/workflows/integration_tests.yaml
+    with:
+      commit: ${{ needs.release_ref.outputs.commit }}
+
   dist:
     name: Build and attach dist artifacts
-    needs: [release_ref, native]
+    needs: [release_ref, native, linux_workloads]
     permissions:
       contents: write
     runs-on: ubuntu-latest
