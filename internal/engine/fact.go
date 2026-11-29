@@ -241,11 +241,17 @@ func factChild(value any, part string) (any, bool) {
 		if next, ok := v[part]; ok {
 			return next, true
 		}
+		var match any
+		found := false
 		for key, child := range v {
 			if fmt.Sprint(key) == part {
-				return child, true
+				if found {
+					return nil, false
+				}
+				match, found = child, true
 			}
 		}
+		return match, found
 	}
 	if sequence, index, ok := indexedFactSequence(value, part); ok {
 		return sequence.Index(index).Interface(), true

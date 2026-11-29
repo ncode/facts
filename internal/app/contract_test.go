@@ -492,16 +492,59 @@ func TestRun_externalYAMLMixedKeysFormatAsJSON(t *testing.T) {
 	}
 }
 
-func TestRun_externalYAMLJSONReportsConvertedKeyCollision(t *testing.T) {
+func TestRun_externalYAMLMixedKeysFormatAsStructuredText(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  1: one\n  phase: ready\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]string
+	if err := yaml.Unmarshal(stdout.Bytes(), &got); err != nil || got["path"]["1"] != "one" || got["path"]["phase"] != "ready" {
+		t.Errorf("YAML output %q decoded to %#v, %v", stdout.String(), got, err)
+	}
+	stdout.Reset()
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n    1=one\n    phase=ready\n}\n"
+	if stdout.String() != want {
+		t.Errorf("HOCON output = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestRun_machineFormatsReportConvertedKeyCollision(t *testing.T) {
 	dir := t.TempDir()
 	content := "path:\n  01: numeric\n  \"1\": string\n"
 	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for _, format := range []string{"--json", "--yaml", "--hocon"} {
+		var stdout, stderr bytes.Buffer
+		err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", format, "path"})
+		if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) || stdout.Len() != 0 {
+			t.Errorf("%s result = %q, %v, want converted key collision and no output", format, stdout.String(), err)
+		}
+	}
+}
+
+func TestRun_hoconPreservesScalarStrings(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"switch":"true","missing":"null","ticket":"123","padded":"01","decimal":"1.","large":"2e9999","version":"4.2.1","text":"hello\u0007"},"other":"false"}`)
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var stdout, stderr bytes.Buffer
-	err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--json", "path"})
-	if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) {
-		t.Fatalf("Run error = %v, want converted key collision", err)
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path", "other"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`missing="null"`, `switch="true"`, `ticket="123"`, `padded="01"`, `decimal="1."`, `large="2e9999"`, `text="hello\u0007"`, `version=4.2.1`, `"other"="false"`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("HOCON output %q does not contain %q", stdout.String(), want)
+		}
 	}
 }
 

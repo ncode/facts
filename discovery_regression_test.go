@@ -273,6 +273,32 @@ func TestDiscover_visibleFlatValueWinsLookup(t *testing.T) {
 	}
 }
 
+func TestDiscover_mixedYAMLKeyAliasesAreUnambiguous(t *testing.T) {
+	dir := t.TempDir()
+	data := "path:\n  ambiguous:\n    1: integer\n    !!float 1.0: decimal\n    2: unique\n  exact:\n    01: integer\n    !!float 1.0: decimal\n    \"1\": literal\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(WithExternalDirs(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{{"path"}, {"path.ambiguous.1", "path.ambiguous.2", "path.exact.1"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := snap.Value("path.ambiguous.1"); !errors.Is(err, ErrFactNotFound) {
+			t.Errorf("ambiguous key = %#v, %v, want missing", got, err)
+		}
+		for key, want := range map[string]string{"path.ambiguous.2": "unique", "path.exact.1": "literal"} {
+			if got, err := snap.Value(key); err != nil || got != want {
+				t.Errorf("%s = %#v, %v, want %q", key, got, err, want)
+			}
+		}
+	}
+}
+
 func TestDiscover_masksArrayInVisibleFlatFact(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "services.json")

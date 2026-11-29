@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func mustFormat(t *testing.T, render func(*Projection) (string, error), projection *Projection) string {
+	t.Helper()
+	text, err := render(projection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 func TestBuildFormatterMatchesRubyFormatterFactory(t *testing.T) {
 	t.Parallel()
 
@@ -56,16 +65,12 @@ func TestBuildFormatterConsumesProjectionAndColorOptions(t *testing.T) {
 		{
 			name: "yaml dotted",
 			opts: FormatOptions{YAML: true},
-			want: func(projection *Projection) (string, error) {
-				return FormatYAML(projection), nil
-			},
+			want: FormatYAML,
 		},
 		{
 			name: "hocon dotted",
 			opts: FormatOptions{HOCON: true},
-			want: func(projection *Projection) (string, error) {
-				return FormatHOCON(projection), nil
-			},
+			want: FormatHOCON,
 		},
 		{
 			name: "legacy dotted color",
@@ -267,7 +272,7 @@ func TestFormatYAML_noUserQueryBuildsStructuredFacts(t *testing.T) {
 		{Name: "os.architecture", Value: "x86_64"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "os:\n  architecture: x86_64\n  family: \"Darwin\"\n  name: \"Darwin\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -279,7 +284,7 @@ func TestFormatYAML_singleUserQueryUsesOriginalQueryKey(t *testing.T) {
 		{Name: "os.name", Value: "Darwin", UserQuery: "os.name"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "os.name: \"Darwin\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -292,7 +297,7 @@ func TestFormatYAML_multipleUserQueriesUseOriginalQueryKeys(t *testing.T) {
 		{Name: "os.family", Value: "Darwin", UserQuery: "os.family"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "os.family: \"Darwin\"\nos.name: \"Darwin\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -324,7 +329,7 @@ func TestFormatYAML_quotesUnsafeKeys(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := FormatYAML(NewProjection([]ResolvedFact{tt.fact}, false))
+			got := mustFormat(t, FormatYAML, NewProjection([]ResolvedFact{tt.fact}, false))
 			if got != tt.want {
 				t.Fatalf("FormatYAML() = %q, want %q", got, tt.want)
 			}
@@ -337,7 +342,7 @@ func TestFormatYAML_formatsArrayValuesAsSequences(t *testing.T) {
 		{Name: "arr_ext_fact", Value: []any{"ex1", "ex2"}, UserQuery: "arr_ext_fact"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "arr_ext_fact:\n- ex1\n- ex2\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -349,7 +354,7 @@ func TestFormatYAML_quotesWindowsPath(t *testing.T) {
 		{Name: "path", Value: `C:\Program Files\Puppet Labs\Puppet\bin;C:\cygwin64\bin`},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "path: \"C:\\\\Program Files\\\\Puppet Labs\\\\Puppet\\\\bin;C:\\\\cygwin64\\\\bin\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -361,7 +366,7 @@ func TestFormatYAML_formatsFloatWithoutQuotes(t *testing.T) {
 		{Name: "load_average", Value: 1.35},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "load_average: 1.35\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -373,7 +378,7 @@ func TestFormatYAML_formatsNestedArrayValuesAsYAML(t *testing.T) {
 		{Name: "nested", Value: []any{[]any{"a", "b"}, map[string]any{"name": "c"}}, UserQuery: "nested"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "nested:\n- [a, b]\n- name: c\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -385,7 +390,7 @@ func TestFormatYAML_formatsMultiKeyMapsInSequencesAsValidYAML(t *testing.T) {
 		{Name: "nested", Value: []any{map[string]any{"b": 2, "a": "true"}}, UserQuery: "nested"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "nested:\n- {a: 'true', b: 2}\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -402,7 +407,7 @@ func TestFormatYAML_quotesStringValuesThatYAMLWouldParseAsScalars(t *testing.T) 
 		{Name: "feature.upper_empty", Value: "NULL"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "feature:\n  disabled: 'false'\n  empty: \"null\"\n  enabled: 'true'\n  upper_disabled: \"FALSE\"\n  upper_empty: \"NULL\"\n  upper_enabled: \"TRUE\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -419,7 +424,7 @@ func TestFormatYAML_userQueriesRenderMapsNilWindowsPathIPv6AndScalarQuoting(t *t
 		{Name: "under", Value: "x_y", UserQuery: "under"},
 	}
 
-	got := FormatYAML(NewProjection(facts, false))
+	got := mustFormat(t, FormatYAML, NewProjection(facts, false))
 	want := "empty: \"null\"\nenabled: 'true'\nnetworking:\n  ip6: \"::1\"\n  maybe: null\npath: \"C:\\\\Program Files\\\\Puppet Labs\\\\Puppet\\\\bin\"\nroles:\n- web\n- db\nunder: \"x_y\"\n"
 	if got != want {
 		t.Fatalf("FormatYAML() = %q, want %q", got, want)
@@ -433,7 +438,7 @@ func TestFormatHOCON_noUserQueryBuildsStructuredFacts(t *testing.T) {
 		{Name: "os.architecture", Value: "x86_64"},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "os={\n    architecture=\"x86_64\"\n    family=Darwin\n    name=Darwin\n}\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -445,7 +450,7 @@ func TestFormatHOCON_singleUserQueryReturnsScalar(t *testing.T) {
 		{Name: "os.name", Value: "Darwin", UserQuery: "os.name"},
 	}
 
-	if got, want := FormatHOCON(NewProjection(facts, false)), "Darwin"; got != want {
+	if got, want := mustFormat(t, FormatHOCON, NewProjection(facts, false)), "Darwin"; got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
 	}
 }
@@ -456,7 +461,7 @@ func TestFormatHOCON_multipleUserQueriesUseQuotedQueryKeys(t *testing.T) {
 		{Name: "os.family", Value: "Darwin", UserQuery: "os.family"},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "\"os.family\"=Darwin\n\"os.name\"=Darwin\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -468,7 +473,7 @@ func TestFormatHOCON_quotesUnsafeKeys(t *testing.T) {
 		{Name: "bad\x07key", Value: "value", Type: "external"},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "\"bad\\u0007key\"=value\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -476,7 +481,7 @@ func TestFormatHOCON_quotesUnsafeKeys(t *testing.T) {
 }
 
 func TestFormatHOCON_emptyFactsReturnsEmptyOutput(t *testing.T) {
-	if got := FormatHOCON(NewProjection(nil, false)); got != "" {
+	if got := mustFormat(t, FormatHOCON, NewProjection(nil, false)); got != "" {
 		t.Fatalf("FormatHOCON() = %q, want empty", got)
 	}
 }
@@ -486,7 +491,7 @@ func TestFormatHOCON_formatsArrayValues(t *testing.T) {
 		{Name: "processors.models", Value: []any{"Apple M4 Pro", "Apple M4 Max"}},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "processors={\n    models=[\"Apple M4 Pro\",\"Apple M4 Max\"]\n}\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -498,7 +503,7 @@ func TestFormatHOCON_quotesUnsafeStringValues(t *testing.T) {
 		{Name: "external.payload", Value: "a=b # not syntax"},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "external={\n    payload=\"a=b # not syntax\"\n}\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -510,7 +515,7 @@ func TestFormatHOCON_preservesFloatPrecision(t *testing.T) {
 		{Name: "load_average", Value: 1.35},
 	}
 
-	got := FormatHOCON(NewProjection(facts, false))
+	got := mustFormat(t, FormatHOCON, NewProjection(facts, false))
 	want := "load_average=1.35\n"
 	if got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
@@ -522,7 +527,7 @@ func TestFormatHOCON_singleNilQueryReturnsEmptyScalar(t *testing.T) {
 		{Name: "my_external_fact", UserQuery: "my_external_fact", Value: nil},
 	}
 
-	if got := FormatHOCON(NewProjection(facts, false)); got != "" {
+	if got := mustFormat(t, FormatHOCON, NewProjection(facts, false)); got != "" {
 		t.Fatalf("FormatHOCON() = %q, want empty", got)
 	}
 }
@@ -541,7 +546,7 @@ func TestFormatHOCON_singleQueriesRenderTypedSlicesAndGenericMaps(t *testing.T) 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			facts := []ResolvedFact{{Name: "query", UserQuery: "query", Value: tt.value}}
-			if got := FormatHOCON(NewProjection(facts, false)); got != tt.want {
+			if got := mustFormat(t, FormatHOCON, NewProjection(facts, false)); got != tt.want {
 				t.Fatalf("FormatHOCON() = %q, want %q", got, tt.want)
 			}
 		})
@@ -975,14 +980,14 @@ func TestFormatterScalarRendering(t *testing.T) {
 		t.Run("yaml/"+tt.name, func(t *testing.T) {
 			facts := []ResolvedFact{{Name: "value", UserQuery: "value", Value: tt.value}}
 			want := "value: " + tt.want + "\n"
-			if got := FormatYAML(NewProjection(facts, false)); got != want {
+			if got := mustFormat(t, FormatYAML, NewProjection(facts, false)); got != want {
 				t.Fatalf("FormatYAML(%#v) = %q, want %q", tt.value, got, want)
 			}
 		})
 	}
 
 	facts := []ResolvedFact{{Name: "values", UserQuery: "values", Value: []any{"hello", 7, true}}}
-	if got, want := FormatHOCON(NewProjection(facts, false)), `["hello",7,true]`; got != want {
+	if got, want := mustFormat(t, FormatHOCON, NewProjection(facts, false)), `["hello",7,true]`; got != want {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
 	}
 }

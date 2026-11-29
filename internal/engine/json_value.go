@@ -21,6 +21,11 @@ func jsonValueOnPath(value any, active map[jsonVisit]bool) (any, error) {
 	rv := reflect.ValueOf(value)
 	if rv.Kind() == reflect.Map || rv.Kind() == reflect.Slice {
 		if rv.IsNil() {
+			switch value.(type) {
+			case map[string]any, []any, []string, []int:
+				// Preserve typed collections for text formatters. JSON still encodes them as null.
+				return value, nil
+			}
 			return nil, nil
 		}
 		visit := jsonVisit{rv.Type(), rv.Pointer(), rv.Len()}

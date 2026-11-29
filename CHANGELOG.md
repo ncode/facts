@@ -74,6 +74,10 @@
 
 ### Fixed
 
+- YAML and HOCON keep mixed scalar-key mappings structured and report key
+  collisions. HOCON preserves strings that resemble other scalar types, and
+  dotted lookups report ambiguous key spellings as missing.
+
 - Disabling a nested path preserves sibling branches that share the same
   registered value. Indexed disable rules also mask elements of typed arrays
   and slices while retaining their positions.

@@ -25,13 +25,9 @@ func BuildFormatter(opts FormatOptions) func(*Projection) (string, error) {
 	case opts.JSON:
 		return FormatJSON
 	case opts.YAML:
-		return func(projection *Projection) (string, error) {
-			return FormatYAML(projection), nil
-		}
+		return FormatYAML
 	case opts.HOCON:
-		return func(projection *Projection) (string, error) {
-			return FormatHOCON(projection), nil
-		}
+		return FormatHOCON
 	default:
 		return func(projection *Projection) (string, error) {
 			return FormatLegacyColored(projection, opts.Colorize), nil
@@ -62,35 +58,52 @@ func FormatJSON(projection *Projection) (string, error) {
 }
 
 // FormatYAML renders a Projection using Facter's YAML presentation contract.
-func FormatYAML(projection *Projection) string {
+func FormatYAML(projection *Projection) (string, error) {
 	value := any(projection.textQueryValues())
 	if projection.Shape() == ShapeFullTree {
 		value = projection.FullTree()
 	}
-	out := strings.Join(yamlLines(value, 0), "\n")
-	if out == "" {
-		return ""
+	normalized, err := JSONValue(value)
+	if err != nil {
+		return "", fmt.Errorf("format yaml: %w", err)
 	}
-	return out + "\n"
+	out := strings.Join(yamlLines(normalized, 0), "\n")
+	if out == "" {
+		return "", nil
+	}
+	return out + "\n", nil
 }
 
 // FormatHOCON renders a Projection using Facter's HOCON presentation contract.
-func FormatHOCON(projection *Projection) string {
-	switch projection.Shape() {
+func FormatHOCON(projection *Projection) (string, error) {
+	shape := projection.Shape()
+	var value any
+	switch shape {
 	case ShapeEmpty:
-		return ""
+		return "", nil
 	case ShapeFullTree:
-		return strings.Join(hoconLines(projection.FullTree(), 0, false), "\n") + "\n"
+		value = projection.FullTree()
 	case ShapeSingleQuery:
-		return hoconScalar(textQueryValue(projection.facts[0]))
+		value = textQueryValue(projection.facts[0])
 	default:
-		values := projection.textQueryValues()
-		lines := make([]string, 0, len(values))
-		for _, key := range sortedKeys(values) {
-			lines = append(lines, strconv.Quote(key)+"="+hoconScalar(values[key]))
-		}
-		return strings.Join(lines, "\n") + "\n"
+		value = projection.textQueryValues()
 	}
+	normalized, err := JSONValue(value)
+	if err != nil {
+		return "", fmt.Errorf("format hocon: %w", err)
+	}
+	if shape == ShapeSingleQuery {
+		return hoconScalar(normalized), nil
+	}
+	values := normalized.(map[string]any)
+	if shape == ShapeFullTree {
+		return strings.Join(hoconLines(values, 0, false), "\n") + "\n", nil
+	}
+	lines := make([]string, 0, len(values))
+	for _, key := range sortedKeys(values) {
+		lines = append(lines, quoteOutputString(key)+"="+hoconScalar(values[key]))
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 // FormatLegacyColored renders legacy text and, when colorize is set, wraps each
@@ -242,7 +255,7 @@ func hoconScalar(value any) string {
 		return ""
 	case string:
 		if !isPlainHOCONString(v) {
-			return strconv.Quote(v)
+			return quoteOutputString(v)
 		}
 		return v
 	case int:
@@ -275,7 +288,7 @@ func hoconArray(values []any) string {
 func hoconStringArray(values []string) string {
 	items := make([]string, 0, len(values))
 	for _, value := range values {
-		items = append(items, strconv.Quote(value))
+		items = append(items, quoteOutputString(value))
 	}
 	return "[" + strings.Join(items, ",") + "]"
 }
@@ -290,7 +303,7 @@ func hoconIntArray(values []int) string {
 
 func hoconArrayScalar(value any) string {
 	if s, ok := value.(string); ok {
-		return strconv.Quote(s)
+		return quoteOutputString(s)
 	}
 	return hoconScalar(value)
 }
@@ -341,8 +354,19 @@ func yamlScalar(value any) string {
 }
 
 func isPlainHOCONString(value string) bool {
-	if value == "" || strings.Contains(value, "_") {
+	switch value {
+	case "", "true", "false", "null":
 		return false
+	}
+	if strings.Contains(value, "_") {
+		return false
+	}
+	// Ruby HOCON accepts decimal forms such as 01 and 1. that JSON rejects.
+	first := value[0]
+	if (first == '-' || first >= '0' && first <= '9') && !strings.ContainsAny(value, "xX") {
+		if _, err := strconv.ParseFloat(value, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+			return false
+		}
 	}
 	for _, r := range value {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.' {
