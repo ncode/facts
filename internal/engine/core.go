@@ -16,8 +16,9 @@ import (
 var Version = "dev" // ponytail: var, not const, so the build pipeline can inject the git tag
 
 // CoreFacts returns the small cross-platform fact set used by the initial Go
-// CLI. disabled is the resolution-gating set: single-output categories whose
-// top-level fact name it contains skip resolution entirely (ADR-0015). The
+// CLI. disabled is the resolution-gating set: a gateable category skips
+// resolution when it contains every top-level root the category can emit
+// (ADR-0015). The
 // result is memoized per Session, keyed by a fingerprint of the disabled set, so
 // a repeat call with the same set reuses the build while a call with a different
 // set rebuilds (the gating depends on disabled, so a stale memo would misgate).
@@ -78,15 +79,19 @@ func coreQueryRoots(queries []string) map[string]bool {
 
 func buildPlannedCoreFacts(s *Session, disabled, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
 	build := newCoreFactBuild(s)
+	return resolveCoreFactDescriptors(build, disabled, coreFactDescriptors, roots, cached)
+}
+
+func resolveCoreFactDescriptors(build *coreFactBuild, disabled map[string]bool, descriptors []coreFactDescriptor, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
 	facts := make([]ResolvedFact, 0)
-	for _, descriptor := range coreFactDescriptors {
-		if s.Context().Err() != nil {
+	for _, descriptor := range descriptors {
+		if build.s.Context().Err() != nil {
 			break
 		}
 		if roots != nil && !slices.ContainsFunc(descriptor.emittedRoots, func(root string) bool { return roots[root] }) {
 			continue
 		}
-		if descriptor.class == coreFactStandalone && disabled[descriptor.root] {
+		if !descriptor.shouldRun(disabled) {
 			continue
 		}
 		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {

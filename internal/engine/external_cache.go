@@ -110,7 +110,7 @@ func (fc *FactCache) writeExternalSource(write externalCacheWrite) error {
 		}
 		return err
 	}
-	err = cacheWriteFile(write.path, data, 0o600)
+	err = writeCacheFile(write.path, data, 0o600)
 	if warnCacheWriteFailure(err, fc.logger()) {
 		return nil
 	}

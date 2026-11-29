@@ -165,7 +165,7 @@ func (fc *FactCache) writeNamedCache(member namedCacheMember, value any) error {
 		return err
 	}
 	if err = os.MkdirAll(filepath.Dir(member.path), 0o755); err == nil {
-		err = cacheWriteFile(member.path, data, 0o600)
+		err = writeCacheFile(member.path, data, 0o600)
 	}
 	if warnCacheWriteFailure(err, fc.logger()) {
 		return nil
@@ -210,11 +210,6 @@ func namedValueSupported(value any, active map[deepCopyVisit]bool) (bool, error)
 	}
 	return supported, nil
 }
-
-var cacheWriteFile = writeCacheFile
-
-// DefaultCachePath returns the platform default directory for cached fact groups.
-var DefaultCachePath = platformDefaultCachePath
 
 // FactCache stores resolved values using operator-configured cache TTLs.
 type FactCache struct {
