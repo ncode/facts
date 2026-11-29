@@ -1079,7 +1079,7 @@ func rootMountpoint(s *Session) map[string]any {
 	ctx, cancel := context.WithTimeout(s.Context(), mountCollectionTimeout)
 	defer cancel()
 	if host, ok := s.host.(interface{ cachedMountpointStats() map[string]mountStat }); ok {
-		cached, completed := boundedMountProbe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
+		cached, completed := s.mountProbes.probe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
 			return mountProbeResult{bulk: host.cachedMountpointStats()}
 		})
 		return mountpointsFact(entries, func(path string) (mountStat, bool) {

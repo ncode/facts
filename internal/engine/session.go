@@ -185,8 +185,9 @@ func (osHost) environ() []string {
 // the same probe agree within a run; a fresh Session re-reads the host, which
 // is how discovery stays current and how independent engines stay isolated.
 type Session struct {
-	ctx  context.Context
-	host hostOS
+	ctx         context.Context
+	host        hostOS
+	mountProbes *mountProbePool
 	// logger receives engine diagnostics when the session belongs to an
 	// Engine; when nil, diagnostics fall back to the process-wide handler
 	// callbacks that back the CLI and the Ruby-compat API.
@@ -250,7 +251,7 @@ func NewSessionContext(ctx context.Context) *Session {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Session{ctx: ctx, host: osHost{}, logger: slog.New(slog.DiscardHandler)}
+	return &Session{ctx: ctx, host: osHost{}, mountProbes: &mountProbes, logger: slog.New(slog.DiscardHandler)}
 }
 
 // Context returns the context this session's resolution work runs under.
@@ -287,7 +288,7 @@ func (s *Session) statMountpoint(path string) (mountStat, bool) {
 }
 
 func (s *Session) statMountpointContext(ctx context.Context, path string) (mountStat, bool) {
-	got, completed := boundedMountProbe(ctx, mountProbeKey{host: s.host, path: path}, func() mountProbeResult {
+	got, completed := s.mountProbes.probe(ctx, mountProbeKey{host: s.host, path: path}, func() mountProbeResult {
 		stats, ok := s.host.statMountpoint(path)
 		return mountProbeResult{stats: stats, ok: ok}
 	})
@@ -323,10 +324,10 @@ type mountProbePool struct {
 
 var mountProbes mountProbePool
 
-func boundedMountProbe(parent context.Context, key mountProbeKey, probe func() mountProbeResult) (mountProbeResult, bool) {
+func (p *mountProbePool) probe(parent context.Context, key mountProbeKey, probe func() mountProbeResult) (mountProbeResult, bool) {
 	ctx, cancel := context.WithTimeout(parent, mountProbeTimeout)
 	defer cancel()
-	call := mountProbes.start(ctx, key, probe)
+	call := p.start(ctx, key, probe)
 	if call == nil {
 		return mountProbeResult{}, false
 	}

@@ -36,6 +36,7 @@ func TestMountCapacity_preservesIdentityAndContinuesAfterTimeout(t *testing.T) {
 		}
 		s := NewSessionContext(t.Context())
 		s.host = host
+		s.mountProbes = new(mountProbePool)
 		mounts := rootMountpoint(s)
 		if got := mounts["/offline"].(map[string]any); got["device"] != "remote" || got["size_bytes"] != nil || got["capacity"] != nil {
 			t.Errorf("unavailable mount = %#v", got)
@@ -66,6 +67,7 @@ func TestMountCapacity_keepsCollectedFactsOnCancellation(t *testing.T) {
 		}
 		s := NewSessionContext(ctx)
 		s.host = host
+		s.mountProbes = new(mountProbePool)
 		tree := Collection(buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{"mountpoints"}), nil))
 		mounts := tree["mountpoints"].(map[string]any)
 		if ctx.Err() != context.Canceled ||
@@ -169,15 +171,18 @@ func TestMountCapacity_sharesPendingProbeAcrossDiscoveries(t *testing.T) {
 			}
 			return mountStat{SizeBytes: 4096}, true
 		}}
+		var pool mountProbePool
 		for range 3 {
 			s := NewSessionContext(t.Context())
 			s.host = host
+			s.mountProbes = &pool
 			if _, ok := s.statMountpoint("/offline"); ok {
 				t.Fatal("stalled mount returned capacity")
 			}
 		}
 		s := NewSessionContext(t.Context())
 		s.host = host
+		s.mountProbes = &pool
 		if stats, ok := s.statMountpoint("/healthy"); !ok || stats.SizeBytes != 4096 {
 			t.Error("stalled mount prevented healthy capacity discovery")
 		}
