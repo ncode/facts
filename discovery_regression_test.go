@@ -750,3 +750,35 @@ func TestDiscover_preservesTypedNilCollections(t *testing.T) {
 		t.Errorf("As(path.empty_list) = %#v, %v, want non-nil empty list", got, err)
 	}
 }
+
+func TestDiscover_typedRowFields(t *testing.T) {
+	type key string
+	type row map[key]string
+	rows := [2]row{{"Label": "hidden", "size": "small"}, {"Label": "visible"}}
+	config := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(config, []byte(`facts : { disable : ["path.0.label"] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := New(WithConfigFile(config), WithFact("path", func(context.Context) (any, error) {
+		return rows, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{"path.0.size": "small", "path.1.Label": "visible"} {
+		if got, err := snap.Value(query); got != want || err != nil {
+			t.Errorf("%s = %v, %v, want %s", query, got, err, want)
+		}
+	}
+	got, err := As[[]row](snap, "path")
+	if err != nil || !reflect.DeepEqual(got, []row{{"size": "small"}, {"Label": "visible"}}) {
+		t.Errorf("parent rows = %#v, %v", got, err)
+	}
+	if rows[0]["Label"] != "hidden" {
+		t.Error("registered row was modified")
+	}
+}

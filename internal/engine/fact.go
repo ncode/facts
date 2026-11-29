@@ -275,10 +275,22 @@ func factChild(value any, part string) (any, bool) {
 		}
 		return match, found
 	}
+	if row, ok := stringKeyedFactMap(value); ok {
+		child := row.MapIndex(reflect.ValueOf(part).Convert(row.Type().Key()))
+		if child.IsValid() {
+			return child.Interface(), true
+		}
+		return nil, false
+	}
 	if sequence, index, ok := indexedFactSequence(value, part); ok {
 		return sequence.Index(index).Interface(), true
 	}
 	return nil, false
+}
+
+func stringKeyedFactMap(value any) (reflect.Value, bool) {
+	row := reflect.ValueOf(value)
+	return row, row.Kind() == reflect.Map && row.Type().Key().Kind() == reflect.String
 }
 
 func factIndex(part string, length int) (int, bool) {

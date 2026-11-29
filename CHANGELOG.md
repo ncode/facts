@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- Dotted lookups and disable rules now reach fields inside registered arrays and slices of typed string-keyed maps.
+
 - Release packaging and cleanup reject competing writers in one output directory. Cleanup preserves neighboring files when the output path contains spaces.
 
 - Release publication now requires Linux container and distribution checks

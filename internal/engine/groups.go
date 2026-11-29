@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"iter"
 	"maps"
 	"strings"
 )
@@ -166,9 +167,20 @@ func pruneDottedValue(value any, parts []string) (any, bool) {
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		return pruneFactMap(v, parts, true)
+		return pruneFactMap(v, maps.All(v), parts, true)
 	case map[any]any:
-		return pruneFactMap(v, parts, false)
+		return pruneFactMap(v, maps.All(v), parts, false)
+	}
+	if row, ok := stringKeyedFactMap(value); ok {
+		// A masked descendant may have a different type than the original element.
+		entries := func(yield func(string, any) bool) {
+			for key, child := range row.Seq2() {
+				if !yield(key.String(), child.Interface()) {
+					return
+				}
+			}
+		}
+		return pruneFactMap(value, entries, parts, true)
 	}
 	sequence, index, ok := indexedFactSequence(value, parts[0])
 	if !ok {
@@ -189,9 +201,9 @@ func pruneDottedValue(value any, parts []string) (any, bool) {
 	return masked, true
 }
 
-func pruneFactMap[K comparable](value map[K]any, parts []string, omitEmptyMaps bool) (map[K]any, bool) {
+func pruneFactMap[K comparable](value any, entries iter.Seq2[K, any], parts []string, omitEmptyMaps bool) (any, bool) {
 	var copied map[K]any
-	for key, child := range value {
+	for key, child := range entries {
 		if !strings.EqualFold(fmt.Sprint(key), parts[0]) {
 			continue
 		}
@@ -207,7 +219,7 @@ func pruneFactMap[K comparable](value map[K]any, parts []string, omitEmptyMaps b
 			}
 		}
 		if copied == nil {
-			copied = maps.Clone(value)
+			copied = maps.Collect(entries)
 		}
 		if remove {
 			delete(copied, key)
