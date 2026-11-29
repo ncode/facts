@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- Release packaging and cleanup reject competing writers in one output directory. Cleanup preserves neighboring files when the output path contains spaces.
+
 - Release publication now requires Linux container and distribution checks
   to pass for the commit used to build the archives.
 

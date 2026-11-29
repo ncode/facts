@@ -71,6 +71,58 @@ exit 1
 		}
 	}
 
+	t.Run("busy output", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ".facts-release.lock"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := filepath.Join(dir, "SHA256SUMS")
+		if err := os.WriteFile(manifest, []byte("active publisher"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dist(t, dir, "linux/amd64"); err == nil {
+			t.Error("second publisher succeeded")
+		}
+		if data, err := os.ReadFile(manifest); err != nil || string(data) != "active publisher" {
+			t.Fatalf("active publisher's manifest changed: %q, %v", data, err)
+		}
+	})
+	t.Run("literal cleanup paths", func(t *testing.T) {
+		work := t.TempDir()
+		makefile, err := filepath.Abs("Makefile")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(work, "release output")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(work, "release")
+		selected := filepath.Join(dir, "facts-fixture-v1-linux-amd64.tar.gz")
+		other := filepath.Join(dir, "facts-other-linux-amd64.tar.gz")
+		manifest := filepath.Join(dir, "SHA256SUMS")
+		for _, file := range []string{sentinel, selected, other, manifest} {
+			if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.CommandContext(t.Context(), "make", "-f", makefile, "clean", "DIST_DIR="+dir, "VERSION=fixture-v1")
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("clean: %v %s", err, out)
+		}
+		for _, file := range []string{sentinel, other} {
+			if _, err := os.Stat(file); err != nil {
+				t.Errorf("unrelated file lost: %v", err)
+			}
+		}
+		for _, file := range []string{selected, manifest} {
+			if _, err := os.Stat(file); !os.IsNotExist(err) {
+				t.Errorf("%s remains after clean: %v", filepath.Base(file), err)
+			}
+		}
+	})
+
 	const linux = "facts-fixture-linux-amd64.tar.gz"
 	const windows = "facts-fixture-windows-amd64.zip"
 	t.Run("Linux only", func(t *testing.T) { check(t, t.TempDir(), "linux/amd64", linux) })
