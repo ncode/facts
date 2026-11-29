@@ -669,10 +669,12 @@ os.distro.release.full:
   type: string
   description: The full release number of the distribution.
   platforms: [linux]
+  conditional: true
 os.distro.release.major:
   type: string
   description: The major release number of the distribution.
   platforms: [linux]
+  conditional: true
 os.distro.release.minor:
   type: string
   description: The minor release number of the distribution, when it has one.
@@ -733,10 +735,12 @@ os.release.full:
   type: string
   description: The full release number of the operating system.
   platforms: [linux, darwin, windows, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 os.release.major:
   type: string
   description: The major release number of the operating system.
   platforms: [linux, darwin, windows, freebsd, openbsd, netbsd, dragonfly, illumos]
+  conditional: true
 os.release.minor:
   type: string
   description: The minor release number of the operating system, when it has one.

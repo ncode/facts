@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change facts-schema. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Published fact schema
 Facts SHALL publish `docs/schema/facts.yaml` describing every supported fact: dotted path (with `*` patterns for dynamic key segments), value type, description, supported platforms, and a `conditional` marker for facts whose presence depends on host state.
 
@@ -295,3 +297,11 @@ Facts SHALL keep one record per installed package instance so that same-named in
 - **THEN** its `packages.<source>` key MUST be absent, not an empty array
 - **AND** records from different sources MUST NOT be merged or deduplicated into one list
 
+### Requirement: Linux distribution release requires a reported version
+
+Linux operating-system and distribution release fields SHALL be conditional on the system publishing a release value.
+
+#### Scenario: Rolling distribution omits its version
+
+- **WHEN** the Linux distribution does not provide a VERSION_ID or other supported release value
+- **THEN** missing operating-system and distribution release numbers MUST pass schema conformance

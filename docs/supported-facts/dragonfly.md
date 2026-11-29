@@ -158,8 +158,8 @@ $ facts --json
 | `os.family` | `string` | no | The operating system family, such as Debian, RedHat, Darwin, windows, or Plan 9. |
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `packages.pkg` | `array` | yes | Installed pkgng packages as {name, version, architecture} records (shared by FreeBSD and DragonFly). |
 | `packages.pkgsrc` | `array` | yes | Installed pkgsrc packages as {name, version} records, from the discovered PKG_DBDIR; NetBSD's primary source and an illumos/SmartOS and DragonFly secondary. |

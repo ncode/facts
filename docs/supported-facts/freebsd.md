@@ -162,8 +162,8 @@ $ facts --json
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
 | `os.release.branch` | `string` | no | The FreeBSD release branch, such as RELEASE-p5. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `os.release.patchlevel` | `string` | yes | The FreeBSD patch level of the installed userland. |
 | `packages.pkg` | `array` | yes | Installed pkgng packages as {name, version, architecture} records (shared by FreeBSD and DragonFly). |

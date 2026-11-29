@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -86,15 +88,15 @@ func TestMountCapacity_boundsOutstandingProbesAcrossCancelledRuns(t *testing.T) 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var runs sync.WaitGroup
-	for range 12 {
+	for i := range 12 {
 		runs.Go(func() {
 			s := NewSessionContext(ctx)
 			s.host = host
-			s.statMountpoint("/fixture")
+			s.statMountpoint("/fixture/" + strconv.Itoa(i))
 		})
 	}
 	timeout := time.After(3 * time.Second)
-	for range cap(mountProbeSlots) {
+	for range mountProbeLimit {
 		select {
 		case <-started:
 		case <-timeout:
@@ -115,4 +117,81 @@ func TestMountCapacity_boundsOutstandingProbesAcrossCancelledRuns(t *testing.T) 
 	if len(started) != 0 {
 		t.Errorf("started %d extra probes with every slot occupied", len(started))
 	}
+}
+
+func TestMountCapacity_waitersShareLastSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var pool mountProbePool
+		release := make(chan struct{})
+		freeSlot := make(chan struct{})
+		defer close(release)
+		for i := range mountProbeLimit {
+			block := release
+			if i == 0 {
+				block = freeSlot
+			}
+			pool.start(t.Context(), mountProbeKey{path: strconv.Itoa(i)}, func() mountProbeResult {
+				<-block
+				return mountProbeResult{}
+			})
+		}
+		calls := make(chan *mountProbeCall, 2)
+		for range 2 {
+			go func() {
+				calls <- pool.start(t.Context(), mountProbeKey{path: "/shared"}, func() mountProbeResult {
+					<-release
+					return mountProbeResult{}
+				})
+			}()
+		}
+		synctest.Wait()
+		close(freeSlot)
+		synctest.Wait()
+		if len(calls) != 2 {
+			t.Fatalf("joined calls = %d, want two", len(calls))
+		}
+		if first, second := <-calls, <-calls; first != second {
+			t.Fatal("waiters started separate probes")
+		}
+	})
+}
+
+func TestMountCapacity_sharesPendingProbeAcrossDiscoveries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		var stalledCalls atomic.Int32
+		host := &stalledMountHost{probe: func(path string) (mountStat, bool) {
+			if path == "/offline" {
+				stalledCalls.Add(1)
+				<-release
+			}
+			return mountStat{SizeBytes: 4096}, true
+		}}
+		for range 3 {
+			s := NewSessionContext(t.Context())
+			s.host = host
+			if _, ok := s.statMountpoint("/offline"); ok {
+				t.Fatal("stalled mount returned capacity")
+			}
+		}
+		s := NewSessionContext(t.Context())
+		s.host = host
+		if stats, ok := s.statMountpoint("/healthy"); !ok || stats.SizeBytes != 4096 {
+			t.Error("stalled mount prevented healthy capacity discovery")
+		}
+		synctest.Wait()
+		if calls := stalledCalls.Load(); calls != 1 {
+			t.Errorf("stalled calls = %d, want one", calls)
+		}
+		unblock()
+		synctest.Wait()
+		if _, ok := s.statMountpoint("/offline"); !ok {
+			t.Fatal("mount could not be probed after the stalled call returned")
+		}
+		if calls := stalledCalls.Load(); calls != 2 {
+			t.Errorf("calls after recovery = %d, want two", calls)
+		}
+	})
 }

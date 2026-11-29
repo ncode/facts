@@ -74,6 +74,11 @@
 
 ### Fixed
 
+- Linux reports the kernel release without requiring an installed `uname`
+  command. The schema allows rolling distributions to omit release numbers.
+- Concurrent discoveries share outstanding filesystem capacity probes for
+  the same mount, leaving probe capacity available for healthy mounts.
+
 - Mount capacity measurements are bounded on Linux, macOS, and FreeBSD.
   Mount identity remains available when a capacity measurement times out.
 - An explicitly resolved nil overrides a competing lower-priority value.

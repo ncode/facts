@@ -201,15 +201,15 @@ $ facts --json
 | `os.distro.codename` | `string` | yes | The codename of the distribution release, such as noble. |
 | `os.distro.description` | `string` | no | The full description of the distribution release. |
 | `os.distro.id` | `string` | no | The distributor identifier of the distribution, such as ubuntu or debian. |
-| `os.distro.release.full` | `string` | no | The full release number of the distribution. |
-| `os.distro.release.major` | `string` | no | The major release number of the distribution. |
+| `os.distro.release.full` | `string` | yes | The full release number of the distribution. |
+| `os.distro.release.major` | `string` | yes | The major release number of the distribution. |
 | `os.distro.release.minor` | `string` | yes | The minor release number of the distribution, when it has one. |
 | `os.distro.specification` | `string` | yes | The LSB specification version, when lsb_release is installed. |
 | `os.family` | `string` | no | The operating system family, such as Debian, RedHat, Darwin, windows, or Plan 9. |
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `os.selinux.config_mode` | `string` | yes | The SELinux mode set in the config file, when SELinux is enabled. |
 | `os.selinux.config_policy` | `string` | yes | The SELinux policy set in the config file, when SELinux is enabled. |

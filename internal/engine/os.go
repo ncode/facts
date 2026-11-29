@@ -167,7 +167,7 @@ func probeKernelRelease(s *Session) string {
 	if s.goos() == "plan9" {
 		return ""
 	}
-	return strings.TrimSpace(s.commandOutput("uname", "-r"))
+	return strings.TrimSpace(s.host.kernelRelease(s.Context()))
 }
 
 func probeHardwareModel(s *Session) string {

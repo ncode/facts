@@ -14,7 +14,7 @@ func TestLinuxMountStatUsesFrsize(t *testing.T) {
 		name                          string
 		blocks, bavail, bfree         uint64
 		bsize, frsize                 int64
-		wantSize, wantAvail, wantUsed int
+		wantSize, wantAvail, wantUsed int64
 	}{
 		{
 			// virtiofs-style: f_bsize is 256x f_frsize. Using f_bsize would

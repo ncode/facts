@@ -24,6 +24,7 @@ const commandPipeGrace = 250 * time.Millisecond
 type hostOS interface {
 	goos() string
 	run(context.Context, string, ...string) string
+	kernelRelease(context.Context) string
 	readFile(string) ([]byte, error)
 	readDir(string) ([]os.DirEntry, error)
 	stat(string) (os.FileInfo, error)
@@ -286,46 +287,106 @@ func (s *Session) statMountpoint(path string) (mountStat, bool) {
 }
 
 func (s *Session) statMountpointContext(ctx context.Context, path string) (mountStat, bool) {
-	type result struct {
-		stats mountStat
-		ok    bool
-	}
-	got, completed := boundedMountProbe(ctx, func() result {
+	got, completed := boundedMountProbe(ctx, mountProbeKey{host: s.host, path: path}, func() mountProbeResult {
 		stats, ok := s.host.statMountpoint(path)
-		return result{stats, ok}
+		return mountProbeResult{stats: stats, ok: ok}
 	})
 	return got.stats, completed && got.ok
 }
 
 const mountProbeTimeout = 200 * time.Millisecond
 const mountCollectionTimeout = 2 * time.Second
+const mountProbeLimit = 4
 
-// A blocked native call keeps its slot until the kernel returns.
-var mountProbeSlots = make(chan struct{}, 4)
+type mountProbeKey struct {
+	host hostOS
+	path string
+	bulk bool
+}
 
-func boundedMountProbe[T any](parent context.Context, probe func() T) (T, bool) {
-	var zero T
+type mountProbeResult struct {
+	stats mountStat
+	ok    bool
+	bulk  map[string]mountStat
+}
+
+type mountProbeCall struct {
+	done   chan struct{}
+	result mountProbeResult
+}
+
+type mountProbePool struct {
+	mu      sync.Mutex
+	pending map[mountProbeKey]*mountProbeCall
+	changed chan struct{}
+}
+
+var mountProbes mountProbePool
+
+func boundedMountProbe(parent context.Context, key mountProbeKey, probe func() mountProbeResult) (mountProbeResult, bool) {
 	ctx, cancel := context.WithTimeout(parent, mountProbeTimeout)
 	defer cancel()
-	select {
-	case mountProbeSlots <- struct{}{}:
-	case <-ctx.Done():
-		return zero, false
+	call := mountProbes.start(ctx, key, probe)
+	if call == nil {
+		return mountProbeResult{}, false
 	}
-	if ctx.Err() != nil {
-		<-mountProbeSlots
-		return zero, false
-	}
-	done := make(chan T, 1)
-	go func() {
-		defer func() { <-mountProbeSlots }()
-		done <- probe()
-	}()
 	select {
-	case value := <-done:
-		return value, ctx.Err() == nil
+	case <-call.done:
+		return call.result, ctx.Err() == nil
 	case <-ctx.Done():
-		return zero, false
+		return mountProbeResult{}, false
+	}
+}
+
+func (p *mountProbePool) start(ctx context.Context, key mountProbeKey, probe func() mountProbeResult) *mountProbeCall {
+	for {
+		p.mu.Lock()
+		if ctx.Err() != nil {
+			p.mu.Unlock()
+			return nil
+		}
+		if call := p.pending[key]; call != nil {
+			p.mu.Unlock()
+			return call
+		}
+		if len(p.pending) < mountProbeLimit {
+			call := &mountProbeCall{done: make(chan struct{})}
+			if p.pending == nil {
+				p.pending = make(map[mountProbeKey]*mountProbeCall)
+			}
+			p.pending[key] = call
+			p.signalChangeLocked()
+			p.mu.Unlock()
+			go p.run(key, call, probe)
+			return call
+		}
+		if p.changed == nil {
+			p.changed = make(chan struct{})
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+func (p *mountProbePool) run(key mountProbeKey, call *mountProbeCall, probe func() mountProbeResult) {
+	call.result = probe()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.pending, key)
+	close(call.done)
+	p.signalChangeLocked()
+}
+
+// A newly published call can be joined even when it takes the last slot.
+func (p *mountProbePool) signalChangeLocked() {
+	if p.changed != nil {
+		close(p.changed)
+		p.changed = nil
 	}
 }
 

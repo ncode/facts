@@ -1075,10 +1075,12 @@ func rootMountpoint(s *Session) map[string]any {
 	ctx, cancel := context.WithTimeout(s.Context(), mountCollectionTimeout)
 	defer cancel()
 	if host, ok := s.host.(interface{ cachedMountpointStats() map[string]mountStat }); ok {
-		cached, _ := boundedMountProbe(ctx, host.cachedMountpointStats)
+		cached, completed := boundedMountProbe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
+			return mountProbeResult{bulk: host.cachedMountpointStats()}
+		})
 		return mountpointsFact(entries, func(path string) (mountStat, bool) {
-			stats, ok := cached[path]
-			return stats, ok
+			stats, ok := cached.bulk[path]
+			return stats, completed && ok
 		})
 	}
 	return mountpointsFact(entries, func(path string) (mountStat, bool) {

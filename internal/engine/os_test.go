@@ -135,6 +135,22 @@ func TestWindowsReleaseFinderMatchesRuby(t *testing.T) {
 	}
 }
 
+func TestLinuxKernelReleaseWithoutUname(t *testing.T) {
+	host := &fakeHostOS{
+		platform:             "linux",
+		kernelReleaseFixture: "6.12.34-fixture",
+		emptyRunDefault:      true,
+	}
+	s := NewSessionContext(t.Context())
+	s.host = host
+	if got := s.cachedKernelRelease(); got != "6.12.34-fixture" {
+		t.Fatalf("cachedKernelRelease() = %q, want native fixture", got)
+	}
+	if len(host.runCalls) != 0 {
+		t.Fatalf("kernel release executed commands: %#v", host.runCalls)
+	}
+}
+
 func TestCurrentOSReleaseWindowsUsesKernelAndDescriptionData(t *testing.T) {
 	t.Parallel()
 
