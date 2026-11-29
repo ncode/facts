@@ -664,3 +664,12 @@ A missing bulk mount measurement SHALL be eligible for an individual probe under
 
 - **WHEN** a bulk snapshot contains one mount and omits another listed mount
 - **THEN** the cached mount uses its bulk measurement and the omitted mount uses any capacity obtained within the remaining budget
+
+### Requirement: Omit unavailable uname release data
+
+Discovery SHALL omit `os.release` when its uname probe produces an empty result on DragonFly BSD, NetBSD, OpenBSD, or macOS.
+
+#### Scenario: A release probe returns no version
+
+- **WHEN** the release probe returns empty output
+- **THEN** the discovered tree contains no `os.release` field

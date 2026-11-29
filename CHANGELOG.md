@@ -79,6 +79,8 @@
 
 ### Fixed
 
+- Omit `os.release` when uname returns no version on macOS, DragonFly BSD, NetBSD, or OpenBSD.
+
 - Higher-priority nested values can replace a lower-priority map. Typed rows containing mixed-key maps decode through the Go API. On macOS and FreeBSD, missing entries in the bulk mount snapshot use the remaining probe budget for an individual lookup.
 
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.

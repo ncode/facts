@@ -806,6 +806,19 @@ func TestCurrentOSReleaseNetBSDUsesKernelReleaseMap(t *testing.T) {
 	}
 }
 
+func TestMissingUnameReleaseIsOmitted(t *testing.T) {
+	for _, platform := range []string{"dragonfly", "netbsd", "openbsd", "darwin"} {
+		t.Run(platform, func(t *testing.T) {
+			s := NewSessionContext(t.Context())
+			s.host = &fakeHostOS{platform: platform, runOutputs: map[string]string{fakeRunKey("uname", "-r"): ""}}
+			tree := Collection([]ResolvedFact{{Name: "os.release", Value: probeOSRelease(s)}})
+			if _, exists := digValue(tree, []string{"os", "release"}); exists {
+				t.Errorf("unavailable OS release was emitted: %#v", tree)
+			}
+		})
+	}
+}
+
 func TestCurrentOSReleaseDragonFlyUsesKernelReleaseMap(t *testing.T) {
 	host := &fakeHostOS{
 		platform:   "dragonfly",

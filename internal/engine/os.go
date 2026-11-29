@@ -217,11 +217,7 @@ func currentOSRelease(s *Session) any {
 		if versions.InstalledUserland != "" {
 			return parseFreeBSDOSRelease(versions.InstalledUserland)
 		}
-	case "openbsd":
-		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
-	case "netbsd":
-		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
-	case "dragonfly":
+	case "openbsd", "netbsd", "dragonfly":
 		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
 	case "illumos":
 		if release := parseIllumosRelease(readFileString("/etc/release", s.readFile)).Release; len(release) > 0 {
@@ -596,7 +592,7 @@ func parseFreeBSDOSRelease(installedUserland string) map[string]any {
 	return release
 }
 
-func parseOpenBSDOSRelease(output string) map[string]any {
+func parseOpenBSDOSRelease(output string) any {
 	full := strings.TrimSpace(output)
 	if full == "" {
 		return nil
@@ -638,7 +634,7 @@ func parseIllumosRelease(input string) illumosRelease {
 	return info
 }
 
-func parseDarwinOSRelease(output string) map[string]any {
+func parseDarwinOSRelease(output string) any {
 	full := strings.TrimSpace(output)
 	if full == "" {
 		return nil
