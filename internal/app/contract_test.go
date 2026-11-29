@@ -450,3 +450,78 @@ func TestRun_queryPreservesVisibleChildCase(t *testing.T) {
 		t.Errorf("queries = %#v, want both case-distinct keys", got)
 	}
 }
+
+func TestRun_externalYAMLLiteralKeyWins(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  phase: literal\n  \":phase\": symbol\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 16 {
+		var stdout, stderr bytes.Buffer
+		if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "path.phase"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(stdout.String()); got != "literal" {
+			t.Fatalf("path.phase = %q, want literal", got)
+		}
+	}
+}
+
+func TestRun_externalYAMLMixedKeysFormatAsJSON(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  1: one\n  alpha: two\n  \":alpha\": symbol\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"path"}} {
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--external-dir", dir, "--no-cache", "--json"}, queries...)
+		if err := Run(&stdout, &stderr, args); err != nil {
+			t.Fatalf("Run(%v): %v", queries, err)
+		}
+		var got struct {
+			Path map[string]string
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Path) != 2 || got.Path["1"] != "one" || got.Path["alpha"] != "two" {
+			t.Errorf("Run(%v) path = %#v, want both keys and the literal value", queries, got.Path)
+		}
+	}
+}
+
+func TestRun_externalYAMLJSONReportsConvertedKeyCollision(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  01: numeric\n  \"1\": string\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--json", "path"})
+	if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) {
+		t.Fatalf("Run error = %v, want converted key collision", err)
+	}
+}
+
+func TestRun_yamlOutputRoundTripsScalarStrings(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"version":"1e3","padded":" demo ","marker":"- field"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]any
+	if err := yaml.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unparseable YAML: %v", err)
+	}
+	for name, want := range map[string]string{"version": "1e3", "padded": " demo ", "marker": "- field"} {
+		if value := got["path"][name]; value != want {
+			t.Errorf("YAML path.%s = %#v, want %q", name, value, want)
+		}
+	}
+}

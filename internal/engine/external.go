@@ -847,10 +847,20 @@ func parseExecutableYAMLTime(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func normalizeYAMLSymbolMap(values map[string]any) map[string]any {
-	normalized := make(map[string]any, len(values))
+func normalizeYAMLSymbolMap[K comparable](values map[K]any) map[K]any {
+	normalized := make(map[K]any, len(values))
 	for key, value := range values {
-		normalized[trimYAMLSymbol(key)] = normalizeYAMLSymbolValue(value)
+		if name, ok := any(key).(string); ok {
+			canonical := trimYAMLSymbol(name)
+			if canonical != name {
+				// A string key implies K can also hold its normalized spelling.
+				key = any(canonical).(K)
+				if _, literal := values[key]; literal && trimYAMLSymbol(canonical) == canonical {
+					continue
+				}
+			}
+		}
+		normalized[key] = normalizeYAMLSymbolValue(value)
 	}
 	return normalized
 }
@@ -865,6 +875,8 @@ func normalizeYAMLSymbolValue(value any) any {
 		}
 		return v
 	case map[string]any:
+		return normalizeYAMLSymbolMap(v)
+	case map[any]any:
 		return normalizeYAMLSymbolMap(v)
 	default:
 		return value

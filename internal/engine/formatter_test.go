@@ -166,7 +166,7 @@ func TestYAMLScalarFormatsInlineValues(t *testing.T) {
 	}
 }
 
-func TestIsPlainYAMLStringAcceptsOnlyRubySafeScalars(t *testing.T) {
+func TestIsPlainYAMLStringPreservesScalarValues(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -191,9 +191,10 @@ func TestIsPlainYAMLStringAcceptsOnlyRubySafeScalars(t *testing.T) {
 		{name: "octal int", value: "0755", want: false},                               // Psych: 493
 		{name: "date shape", value: "2026-05-14", want: false},                        // Psych: Date; raises under safe_load
 		{name: "huge digit string", value: "12345678901234567890123456", want: false}, // Psych: bignum
-		// Shapes Psych keeps as String stay plain.
+		{name: "exponent without dot", value: "1e3", want: false},                     // The Go YAML decoder reads it as a number.
+		{name: "exponent outside float64 range", value: "1e999", want: false},
+		// Shapes consumers preserve as strings stay plain.
 		{name: "dash range", value: "8-10", want: true},
-		{name: "e-notation without dot", value: "1e3", want: true},
 		{name: "version with alpha prefix", value: "v1-2", want: true},
 	}
 

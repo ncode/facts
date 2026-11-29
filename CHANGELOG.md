@@ -74,6 +74,10 @@
 
 ### Fixed
 
+- YAML symbol aliases give precedence to their literal keys. JSON output
+  renders mixed YAML mappings and reports key collisions. YAML output
+  preserves whitespace and numeric-looking strings when parsed.
+
 - Nested external maps keep precedence over registered children. Queries
   reach case-sensitive child keys, and Go snapshots preserve typed nil
   collections.

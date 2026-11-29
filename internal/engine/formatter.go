@@ -3,7 +3,9 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,6 +47,14 @@ func FormatJSON(projection *Projection) (string, error) {
 	}
 
 	out, err := json.MarshalIndent(value, "", "  ")
+	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type == reflect.TypeFor[map[any]any]() {
+		// Ordinary string-keyed inventories can be marshaled directly.
+		jsonReady, normalizeErr := JSONValue(value)
+		if normalizeErr != nil {
+			return "", fmt.Errorf("format json: %w", normalizeErr)
+		}
+		out, err = json.MarshalIndent(jsonReady, "", "  ")
+	}
 	if err != nil {
 		return "", fmt.Errorf("format json: %w", err)
 	}
@@ -363,7 +373,7 @@ func yamlInlineMapContents(value map[string]any) string {
 }
 
 func isPlainYAMLString(value string) bool {
-	if value == "" {
+	if value == "" || strings.TrimSpace(value) != value || value == "-" || strings.HasPrefix(value, "- ") {
 		return false
 	}
 	if needsQuotedYAMLString(value) {
@@ -378,8 +388,8 @@ func isPlainYAMLString(value string) bool {
 	return !yamlResolverRetypes(value)
 }
 
-// yamlResolverRetypes reports whether a YAML 1.1 resolver (Ruby Psych — the
-// Facter consumer stack — or PyYAML) parses the plain scalar as a non-string.
+// yamlResolverRetypes reports whether supported YAML parsers can read the
+// plain scalar as a non-string.
 // Package versions exercise every shape: "36" (Integer), "43_1" (Integer 431 —
 // underscores are YAML 1.1 digit separators), "0x1F"/"0755" (hex/octal), and
 // "2026-05-14" (Date, which even raises under Psych safe_load). Verified
@@ -399,6 +409,11 @@ func yamlResolverRetypes(value string) bool {
 		}
 		if allDigits {
 			return true // digit strings beyond int64 still parse as Integer (bignum)
+		}
+		if strings.ContainsAny(digits, "eE") {
+			if _, err := strconv.ParseFloat(digits, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+				return true
+			}
 		}
 	}
 	return yamlDateShaped(value)
