@@ -118,13 +118,8 @@ func primaryInterfaceFact(interfaces map[string]any, name, fact string) any {
 	return iface[fact]
 }
 
-func networkingDHCPFact(interfaces map[string]any, primaryIP string) string {
-	primaryDHCP, _ := primaryInterfaceFact(interfaces, primaryInterface(interfaces, primaryIP), "dhcp").(string)
-	return primaryDHCP
-}
-
-func networkingDHCPValue(goos string, interfaces map[string]any, primaryIP string) any {
-	dhcp := networkingDHCPFact(interfaces, primaryIP)
+func networkingDHCPValue(goos string, interfaces map[string]any, primary string) any {
+	dhcp, _ := primaryInterfaceFact(interfaces, primary, "dhcp").(string)
 	if (goos == "netbsd" || goos == "plan9") && dhcp == "" {
 		return nil
 	}
@@ -1908,7 +1903,6 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 		hostnameValue = hostname
 	}
 	fqdnValue, domainValue := hostnameFactValues(hostnameValue, fqdn, domain)
-	ipv4 := primaryIPv4()
 	interfaces := networkingInterfaces(s)
 	configuredPrimary, interfaces := currentNetworkingData(goos, interfaces, s.commandOutput, s.readFile)
 	if goos == "windows" {
@@ -1918,16 +1912,15 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 	}
 	primaryInterfaceName := configuredPrimary
 	if primaryInterfaceName == "" {
-		primaryInterfaceName = primaryInterface(interfaces, ipv4)
+		primaryInterfaceName = primaryInterface(interfaces, primaryIPv4())
 	}
-	if ipv4 == "" {
-		ipv4, _ = primaryInterfaceFact(interfaces, primaryInterfaceName, "ip").(string)
-	}
+	primary, _ := interfaces[primaryInterfaceName].(map[string]any)
+	primaryBinding := firstInterfaceBinding(primary, "bindings")
+	ipv4, _ := primaryBinding["address"].(string)
 	ipv6 := primaryIPv6Address(interfaces, primaryInterfaceName)
 	if ipv6 == "" {
 		ipv6 = primaryIPv6()
 	}
-	primaryBinding := primaryIPv4Binding(interfaces, ipv4)
 	primaryNetmask, _ := primaryBinding["netmask"].(string)
 	primaryNetwork, _ := primaryBinding["network"].(string)
 	ipv6Binding := primaryIPv6Binding(interfaces, ipv6)
@@ -1936,7 +1929,7 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 	primaryScope6 := primaryIPv6Scope(interfaces, ipv6)
 	primaryMAC, _ := primaryInterfaceFact(interfaces, primaryInterfaceName, "mac").(string)
 	primaryMTU := primaryInterfaceFact(interfaces, primaryInterfaceName, "mtu")
-	primaryDHCP := networkingDHCPValue(goos, interfaces, ipv4)
+	primaryDHCP := networkingDHCPValue(goos, interfaces, primaryInterfaceName)
 	return []ResolvedFact{
 		{Name: "networking.hostname", Value: hostnameValue},
 		{Name: "networking.fqdn", Value: fqdnValue},
