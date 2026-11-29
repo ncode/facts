@@ -74,6 +74,10 @@
 
 ### Fixed
 
+- Disabling a nested path preserves sibling branches that share the same
+  registered value. Indexed disable rules also mask elements of typed arrays
+  and slices while retaining their positions.
+
 - Distribution builds checksum exactly their selected archives, including
   Linux-only and Windows-only builds in a reused output directory.
 

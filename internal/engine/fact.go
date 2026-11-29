@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -245,18 +246,9 @@ func factChild(value any, part string) (any, bool) {
 				return child, true
 			}
 		}
-	case []any:
-		if i, ok := factIndex(part, len(v)); ok {
-			return v[i], true
-		}
-	case []string:
-		if i, ok := factIndex(part, len(v)); ok {
-			return v[i], true
-		}
-	case []int:
-		if i, ok := factIndex(part, len(v)); ok {
-			return v[i], true
-		}
+	}
+	if sequence, index, ok := indexedFactSequence(value, part); ok {
+		return sequence.Index(index).Interface(), true
 	}
 	return nil, false
 }
@@ -266,16 +258,14 @@ func factIndex(part string, length int) (int, bool) {
 	return i, err == nil && i >= 0 && i < length
 }
 
-func arrayIndex(value any, part string) (int, bool) {
-	switch v := value.(type) {
-	case []any:
-		return factIndex(part, len(v))
-	case []string:
-		return factIndex(part, len(v))
-	case []int:
-		return factIndex(part, len(v))
+func indexedFactSequence(value any, part string) (reflect.Value, int, bool) {
+	sequence := reflect.ValueOf(value)
+	switch sequence.Kind() {
+	case reflect.Array, reflect.Slice:
+		index, ok := factIndex(part, sequence.Len())
+		return sequence, index, ok
 	}
-	return 0, false
+	return reflect.Value{}, 0, false
 }
 
 func sortedKeys(m map[string]any) []string {

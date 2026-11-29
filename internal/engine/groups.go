@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -150,80 +151,72 @@ func factDisabled(name string, disabled map[string]bool) bool {
 }
 
 func pruneDisabledDescendants(name string, value any, disabled map[string]bool) any {
-	var pruned any
 	for disabledName := range disabled {
 		if disabledName == name || !factHierarchyCovers(name, disabledName) {
 			continue
 		}
-		if pruned == nil {
-			pruned = deepCopyValue(value)
-		}
-		pruned = pruneDottedValue(pruned, strings.Split(strings.TrimPrefix(disabledName, name+"."), "."))
-	}
-	if pruned == nil {
-		return value
-	}
-	return pruned
-}
-
-func pruneDottedValue(value any, parts []string) any {
-	if len(parts) == 0 {
-		return value
-	}
-	switch v := value.(type) {
-	case map[string]any:
-		for key, child := range v {
-			if !strings.EqualFold(key, parts[0]) {
-				continue
-			}
-			if len(parts) == 1 {
-				delete(v, key)
-				continue
-			}
-			child = pruneDottedValue(child, parts[1:])
-			if childMap, ok := child.(map[string]any); ok && len(childMap) == 0 {
-				delete(v, key)
-			} else {
-				v[key] = child
-			}
-		}
-	case map[any]any:
-		for key, child := range v {
-			if !strings.EqualFold(fmt.Sprint(key), parts[0]) {
-				continue
-			}
-			if len(parts) == 1 {
-				delete(v, key)
-			} else {
-				v[key] = pruneDottedValue(child, parts[1:])
-			}
-		}
-	case []any:
-		if index, ok := factIndex(parts[0], len(v)); ok {
-			if len(parts) == 1 {
-				v[index] = nil
-			} else {
-				v[index] = pruneDottedValue(v[index], parts[1:])
-			}
-		}
-	case []int:
-		return maskTypedArray(v, parts)
-	case []string:
-		return maskTypedArray(v, parts)
+		value, _ = pruneDottedValue(value, strings.Split(strings.TrimPrefix(disabledName, name+"."), "."))
 	}
 	return value
 }
 
-func maskTypedArray[T int | string](values []T, parts []string) any {
-	index, ok := factIndex(parts[0], len(values))
-	if !ok || len(parts) != 1 {
-		return values
+func pruneDottedValue(value any, parts []string) (any, bool) {
+	if len(parts) == 0 {
+		return value, false
 	}
-	masked := make([]any, len(values))
-	for i, value := range values {
-		if i != index {
-			masked[i] = value
+	switch v := value.(type) {
+	case map[string]any:
+		return pruneFactMap(v, parts, true)
+	case map[any]any:
+		return pruneFactMap(v, parts, false)
+	}
+	sequence, index, ok := indexedFactSequence(value, parts[0])
+	if !ok {
+		return value, false
+	}
+	var replacement any
+	if len(parts) > 1 {
+		replacement, ok = pruneDottedValue(sequence.Index(index).Interface(), parts[1:])
+		if !ok {
+			return value, false
 		}
 	}
-	return masked
+	masked := make([]any, sequence.Len())
+	for i := range masked {
+		masked[i] = sequence.Index(i).Interface()
+	}
+	masked[index] = replacement
+	return masked, true
+}
+
+func pruneFactMap[K comparable](value map[K]any, parts []string, omitEmptyMaps bool) (map[K]any, bool) {
+	var copied map[K]any
+	for key, child := range value {
+		if !strings.EqualFold(fmt.Sprint(key), parts[0]) {
+			continue
+		}
+		remove := len(parts) == 1
+		if !remove {
+			pruned, changed := pruneDottedValue(child, parts[1:])
+			if !changed {
+				continue
+			}
+			child = pruned
+			if nested, ok := child.(map[string]any); ok && omitEmptyMaps {
+				remove = len(nested) == 0
+			}
+		}
+		if copied == nil {
+			copied = maps.Clone(value)
+		}
+		if remove {
+			delete(copied, key)
+		} else {
+			copied[key] = child
+		}
+	}
+	if copied == nil {
+		return value, false
+	}
+	return copied, true
 }

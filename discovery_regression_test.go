@@ -204,6 +204,51 @@ ttls : [{"services.json" : "1 hour"}] }`), 0o600); err != nil {
 	}
 }
 
+func TestDiscover_disablePrunesOnlyTheNamedPath(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(config, []byte(`facts : { disable : [
+		"audit.left.name", "audit.empty.absent", "audit.flags.0", "audit.array.1",
+		"audit.mixed.+01"
+	] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shared := map[string]any{"name": "retained"}
+	value := map[string]any{
+		"left": shared, "right": shared, "empty": map[string]any{},
+		"flags": []bool{true, false}, "array": [2]int{4, 7},
+		"untouched": [2]bool{false, true}, "Mixed": []bool{false, true},
+	}
+	eng, err := New(WithConfigFile(config), WithFact("audit", func(context.Context) (any, error) {
+		return value, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"audit.right.name", "audit.flags", "audit.array", "audit.untouched.1"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for query, want := range map[string]any{
+			"audit.right.name": "retained", "audit.empty": map[string]any{},
+			"audit.flags": []any{nil, false}, "audit.array": []any{4, nil},
+			"audit.untouched.1": true, "audit.Mixed": []any{false, nil},
+		} {
+			if got, err := snap.Value(query); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("%q = %#v, %v, want %#v", query, got, err, want)
+			}
+		}
+		for _, query := range []string{"audit.left.name", "audit.flags.+00", "audit.array.01", "audit.Mixed.1"} {
+			if got, err := snap.Value(query); !errors.Is(err, ErrFactNotFound) {
+				t.Errorf("%q = %#v, %v, want missing", query, got, err)
+			}
+		}
+	}
+	if shared["name"] != "retained" || !value["flags"].([]bool)[0] || value["array"].([2]int)[1] != 7 {
+		t.Fatalf("discovery modified the resolver source: %#v", value)
+	}
+}
+
 func TestDiscover_visibleFlatValueWinsLookup(t *testing.T) {
 	d := t.TempDir()
 	if err := os.WriteFile(filepath.Join(d, "parent.json"), []byte(`{"inventory":{"branch":{"leaf":"nested","other":"only nested"}}}`), 0o600); err != nil {

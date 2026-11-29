@@ -1030,7 +1030,7 @@ func TestFilterDisabledFactsPrunesEmptyMapsAndKeepsOriginalValue(t *testing.T) {
 	if _, ok := original["release"]; !ok {
 		t.Fatalf("original value = %#v, want unpruned source map", original)
 	}
-	if got := pruneDottedValue(map[string]any{"name": "Ubuntu"}, nil); !reflect.DeepEqual(got, map[string]any{"name": "Ubuntu"}) {
+	if got, changed := pruneDottedValue(map[string]any{"name": "Ubuntu"}, nil); changed || !reflect.DeepEqual(got, map[string]any{"name": "Ubuntu"}) {
 		t.Fatalf("pruneDottedValue(empty path) = %#v, want unchanged value", got)
 	}
 }

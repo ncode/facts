@@ -63,11 +63,11 @@ func (p *Projection) selectFacts(queries []string) []ResolvedFact {
 	collection := p.Collection()
 	selected := make([]ResolvedFact, 0, len(queries))
 	for _, query := range queries {
-		if folded := strings.ToLower(query); p.queryDisabled(collection, folded) {
-			selected = append(selected, missingFact(folded))
-		} else {
-			selected = append(selected, findFactIn(p.facts, collection, query))
+		fact := findFactIn(p.facts, collection, query)
+		if p.queryDisabled(query, fact) {
+			fact = missingFact(strings.ToLower(query))
 		}
+		selected = append(selected, fact)
 	}
 	return selected
 }
@@ -212,46 +212,64 @@ func factsForQueries(facts []ResolvedFact) map[string]any {
 	return values
 }
 
-func (p *Projection) queryDisabled(tree map[string]any, query string) bool {
+func (p *Projection) queryDisabled(query string, fact ResolvedFact) bool {
 	if len(p.disabled) == 0 {
 		return false
 	}
-	query = normalizedFactPath(tree, query)
+	query = strings.ToLower(query)
+	indexes := querySequenceIndexes(fact)
+	var queryParts []string
+	if len(indexes) != 0 {
+		queryParts = strings.Split(query, ".")
+	}
 	for name, blocked := range p.disabled {
 		// Internally supplied false entries historically prune only descendants.
-		if (blocked || strings.Contains(name, ".")) && factHierarchyCovers(normalizedFactPath(tree, name), query) {
+		if !blocked && !strings.Contains(name, ".") {
+			continue
+		}
+		if factHierarchyCovers(name, query) {
+			return true
+		}
+		if len(indexes) == 0 {
+			continue
+		}
+		parts := strings.Split(name, ".")
+		for pos, index := range indexes {
+			if pos < len(parts) && pos < len(queryParts) {
+				if n, err := strconv.Atoi(parts[pos]); err == nil && n == index {
+					parts[pos] = queryParts[pos]
+				}
+			}
+		}
+		if factHierarchyCovers(strings.Join(parts, "."), query) {
 			return true
 		}
 	}
 	return false
 }
 
-func normalizedFactPath(tree map[string]any, path string) string {
-	parts := strings.Split(path, ".")
-	var value any = tree
-	start := 0
-	if _, nested := digValue(tree, parts); !nested {
-		prefix, child, found := factHierarchyMatch(path, func(name string) (any, bool) {
-			node, ok := tree[name]
-			return node, ok
-		})
-		if found {
-			start = strings.Count(prefix, ".") + 1
-			value = child
-		}
+// Use the resolved spelling and tree to distinguish sequence indexes from map keys.
+func querySequenceIndexes(fact ResolvedFact) map[int]int {
+	path, nested := strings.CutPrefix(fact.UserQuery, fact.Name+".")
+	if !nested {
+		return nil
 	}
-	for i := start; i < len(parts); i++ {
-		part := parts[i]
-		if index, ok := arrayIndex(value, part); ok {
-			parts[i] = strconv.Itoa(index)
+	var indexes map[int]int
+	value := fact.Value
+	pos := strings.Count(fact.Name, ".") + 1
+	for part := range strings.SplitSeq(path, ".") {
+		if sequence, index, ok := indexedFactSequence(value, part); ok {
+			if indexes == nil {
+				indexes = make(map[int]int)
+			}
+			indexes[pos] = index
+			value = sequence.Index(index).Interface()
+		} else {
+			value, _ = factChild(value, part)
 		}
-		child, ok := factChild(value, part)
-		if !ok {
-			break
-		}
-		value = child
+		pos++
 	}
-	return strings.Join(parts, ".")
+	return indexes
 }
 
 func missingFact(query string) ResolvedFact {
