@@ -991,3 +991,18 @@ func TestFormatterScalarRendering(t *testing.T) {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
 	}
 }
+
+func TestFormatJSON_normalizesNamedMixedMapInTypedRows(t *testing.T) {
+	type row map[any]string
+	rows := []row{{1: "first"}}
+	format := func() (string, error) {
+		return FormatJSON(NewProjection([]ResolvedFact{{Name: "items", Value: rows}}, false))
+	}
+	if got, err := format(); err != nil || !strings.Contains(got, `"1": "first"`) {
+		t.Fatalf("named map output = %q, %v", got, err)
+	}
+	rows[0]["1"] = "collision"
+	if got, err := format(); err == nil || got != "" {
+		t.Errorf("collision output = %q, %v", got, err)
+	}
+}

@@ -1083,8 +1083,10 @@ func rootMountpoint(s *Session) map[string]any {
 			return mountProbeResult{bulk: host.cachedMountpointStats()}
 		})
 		return mountpointsFact(entries, func(path string) (mountStat, bool) {
-			stats, ok := cached.bulk[path]
-			return stats, completed && ok
+			if stats, ok := cached.bulk[path]; completed && ok {
+				return stats, true
+			}
+			return s.statMountpointContext(ctx, path)
 		})
 	}
 	return mountpointsFact(entries, func(path string) (mountStat, bool) {

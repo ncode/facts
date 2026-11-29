@@ -110,3 +110,22 @@ func TestAs_requiresExactArrayDimensions(t *testing.T) {
 		t.Errorf("custom decode = %v, %v", got, err)
 	}
 }
+
+type customRow []int
+
+func (*customRow) MarshalJSON() ([]byte, error) { return []byte(`"encoded row"`), nil }
+
+func TestAs_preservesAddressableRowMarshaler(t *testing.T) {
+	eng, err := New(WithFact("path", func(context.Context) (any, error) { return [][1]customRow{{{1, 2}}}, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := As[[][1]string](snap, "path")
+	if err != nil || len(got) != 1 || got[0][0] != "encoded row" {
+		t.Errorf("decoded rows = %#v, %v", got, err)
+	}
+}

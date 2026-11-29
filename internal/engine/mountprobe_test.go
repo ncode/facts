@@ -195,3 +195,32 @@ func TestMountCapacity_sharesPendingProbeAcrossDiscoveries(t *testing.T) {
 		}
 	})
 }
+
+type partialMountHost struct{ stalledMountHost }
+
+func (*partialMountHost) cachedMountpointStats() map[string]mountStat {
+	return map[string]mountStat{"/cached": {SizeBytes: 2048}}
+}
+
+func TestMountCapacity_fillsMissingBulkEntry(t *testing.T) {
+	host := &partialMountHost{stalledMountHost{
+		fakeHostOS: fakeHostOS{platform: "darwin", runOutputs: map[string]string{
+			fakeRunKey("mount"): "/dev/a on /cached (apfs, local)\n/dev/b on /new (apfs, local)\n",
+		}},
+		probe: func(path string) (mountStat, bool) {
+			if path != "/new" {
+				t.Errorf("unexpected per-mount probe for %s", path)
+			}
+			return mountStat{SizeBytes: 4096}, true
+		},
+	}}
+	s := NewSessionContext(t.Context())
+	s.host = host
+	mounts := rootMountpoint(s)
+	for path, size := range map[string]int{"/cached": 2048, "/new": 4096} {
+		m, ok := mounts[path].(map[string]any)
+		if !ok || m["size_bytes"] != size {
+			t.Errorf("mount %s = %#v, want %d bytes", path, m, size)
+		}
+	}
+}

@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- Higher-priority nested values can replace a lower-priority map. Typed rows containing mixed-key maps decode through the Go API. On macOS and FreeBSD, missing entries in the bulk mount snapshot use the remaining probe budget for an individual lookup.
+
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.
 
 - HOCON quotes literal `include` keys. YAML preserves the types of integral floats, infinities, NaN and native date or timestamp values.

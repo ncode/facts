@@ -171,6 +171,16 @@ func pruneDottedValue(value any, parts []string) (any, bool) {
 	case map[any]any:
 		return pruneFactMap(v, maps.All(v), parts, false)
 	}
+	if row, ok := interfaceKeyedFactMap(value); ok {
+		entries := func(yield func(any, any) bool) {
+			for key, child := range row.Seq2() {
+				if !yield(key.Interface(), child.Interface()) {
+					return
+				}
+			}
+		}
+		return pruneFactMap(value, entries, parts, false)
+	}
 	if row, ok := stringKeyedFactMap(value); ok {
 		// A masked descendant may have a different type than the original element.
 		entries := func(yield func(string, any) bool) {

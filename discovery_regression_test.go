@@ -782,3 +782,41 @@ func TestDiscover_typedRowFields(t *testing.T) {
 		t.Error("registered row was modified")
 	}
 }
+
+func TestDiscover_nestedScalarReplacesLowerPriorityMap(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "source.json", `{"os.fixture.field":"external"}`)
+	eng, err := New(WithExternalDirs(dir), WithFact("os.fixture", func(context.Context) (any, error) {
+		return map[string]any{"field": map[string]any{"stale": true}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "os.fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value("os.fixture.field"); got != "external" || err != nil {
+		t.Errorf("field = %#v, %v", got, err)
+	}
+}
+
+func TestAs_normalizesMixedMapsInTypedRows(t *testing.T) {
+	type mixedRow map[any]any
+	rows := [1]map[string]any{{"data": mixedRow{1: "one"}}}
+	eng, err := New(WithFact("path", func(context.Context) (any, error) { return rows, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value("path.0.data.1"); got != "one" || err != nil {
+		t.Errorf("mixed row lookup = %v, %v", got, err)
+	}
+	got, err := As[[]map[string]map[string]string](snap, "path")
+	if err != nil || len(got) != 1 || got[0]["data"]["1"] != "one" {
+		t.Errorf("rows = %#v, %v", got, err)
+	}
+}

@@ -45,7 +45,7 @@ func FormatJSON(projection *Projection) (string, error) {
 	}
 
 	out, err := json.MarshalIndent(value, "", "  ")
-	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type == reflect.TypeFor[map[any]any]() {
+	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type.Kind() == reflect.Map && unsupported.Type.Key().Kind() == reflect.Interface {
 		// Ordinary string-keyed inventories can be marshaled directly.
 		jsonReady, normalizeErr := JSONValue(value)
 		if normalizeErr != nil {

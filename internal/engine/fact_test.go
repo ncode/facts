@@ -74,3 +74,23 @@ func BenchmarkCollectionDottedSiblings(b *testing.B) {
 		})
 	}
 }
+
+func TestCollection_keepsHigherRankedAncestorField(t *testing.T) {
+	facts := []ResolvedFact{
+		{Name: "root", Value: map[string]any{"field": "external"}, Type: "external"},
+		{Name: "root.field", Value: "registered", Type: "custom"},
+		{Name: "root.sibling", Value: "kept", Type: "custom"},
+	}
+	want := map[string]any{"field": "external", "sibling": "kept"}
+	if got := Collection(facts)["root"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("root = %#v, want %#v", got, want)
+	}
+}
+
+func TestPruneDottedValue_masksNamedMixedRow(t *testing.T) {
+	type row map[any]string
+	got, changed := pruneDottedValue(row{1: "hidden", "field": "visible"}, []string{"1"})
+	if !changed || !reflect.DeepEqual(got, map[any]any{"field": "visible"}) {
+		t.Fatalf("masked row = %#v, changed = %v", got, changed)
+	}
+}

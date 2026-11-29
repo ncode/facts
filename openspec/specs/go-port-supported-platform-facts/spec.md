@@ -655,3 +655,12 @@ Discovery SHALL derive the primary IPv4 address and its address-specific details
 
 - **WHEN** a configured primary interface has only IPv6 while another interface has IPv4
 - **THEN** primary IPv4 facts remain absent
+
+### Requirement: Partial bulk filesystem measurements
+
+A missing bulk mount measurement SHALL be eligible for an individual probe under the existing collection and concurrency limits.
+
+#### Scenario: A responsive mount is missing from the bulk result
+
+- **WHEN** a bulk snapshot contains one mount and omits another listed mount
+- **THEN** the cached mount uses its bulk measurement and the omitted mount uses any capacity obtained within the remaining budget
