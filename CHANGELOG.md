@@ -64,6 +64,8 @@
 
 ### Security
 
+- Builds now require Go 1.26.11 or newer to include the standard-library security fixes.
+
 - External filenames use consistent case folding for disables. Fully disabled
   registered facts are skipped before their callbacks run.
 - Disable rules now cover array elements and their fields. Cloud metadata

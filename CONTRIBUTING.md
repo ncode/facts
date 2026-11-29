@@ -5,7 +5,7 @@ Go library and the `facts` CLI. This page is how to work on it.
 
 ## Development setup
 
-Go 1.26+ is the only requirement. The make targets wrap the standard tools:
+Go 1.26.11+ is the only requirement. The make targets wrap the standard tools:
 
 ```sh
 make build         # go build -o facts ./cmd/facts
