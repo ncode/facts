@@ -34,6 +34,9 @@
 
 ### Changed
 
+- Large groups of dotted facts reuse tree branches during assembly, reducing
+  memory allocation and processing time.
+
 - Narrow queries limit core work to relevant categories and shared probes.
 - Fresh, source-compatible named cache entries can skip eligible callbacks.
   Named cache entries now preserve supported Go value types and rebuild on

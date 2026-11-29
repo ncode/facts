@@ -65,7 +65,7 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // vice versa). Callers that hold a logger report the collisions; pure rendering
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
-	root := make(map[string]any, len(facts))
+	root := make(factBranch, len(facts))
 	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
 	winners := factWinnerIndexes(facts)
@@ -114,7 +114,7 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 				root[fact.Name] = fact.Value
 				continue
 			}
-			if !insert(root, parts, fact.Value, replaceNested) {
+			if !root.insert(parts, fact.Value, replaceNested) {
 				collisions = append(collisions, fact)
 				continue
 			}
@@ -138,7 +138,7 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			pathRanks[path] = ancestor
 		}
 	}
-	return root, collisions
+	return root.finish(), collisions
 }
 
 type factPathRank struct {
@@ -175,34 +175,53 @@ func valueForQuery(fact ResolvedFact) (any, bool) {
 	return digValue(fact.Value, strings.Split(strings.TrimPrefix(query, fact.Name+"."), "."))
 }
 
-func insert(root map[string]any, parts []string, value any, replaceMap bool) bool {
+// factBranch marks a map owned by the current collection build.
+type factBranch map[string]any
+
+func (branch factBranch) insert(parts []string, value any, replaceMap bool) bool {
 	if len(parts) == 0 {
 		return false
 	}
+	key := parts[0]
 	if len(parts) == 1 {
-		if _, ok := root[parts[0]].(map[string]any); ok && value != nil && !replaceMap {
-			return false
+		if value != nil && !replaceMap {
+			switch branch[key].(type) {
+			case map[string]any, factBranch:
+				return false
+			}
 		}
-		root[parts[0]] = value
+		branch[key] = value
 		return true
 	}
 
-	var next map[string]any
-	if current, exists := root[parts[0]]; exists {
-		child, ok := current.(map[string]any)
-		if !ok {
+	var next factBranch
+	if current, exists := branch[key]; exists {
+		switch child := current.(type) {
+		case factBranch:
+			next = child
+		case map[string]any:
+			next = factBranch(maps.Clone(child))
+		default:
 			return false
 		}
-		next = maps.Clone(child)
 	}
 	if next == nil {
-		next = make(map[string]any)
+		next = make(factBranch)
 	}
-	if !insert(next, parts[1:], value, replaceMap) {
+	if !next.insert(parts[1:], value, replaceMap) {
 		return false
 	}
-	root[parts[0]] = next
+	branch[key] = next
 	return true
+}
+
+func (branch factBranch) finish() map[string]any {
+	for key, item := range branch {
+		if child, ok := item.(factBranch); ok {
+			branch[key] = child.finish()
+		}
+	}
+	return map[string]any(branch)
 }
 
 func reportCollectionCollision(log *slog.Logger, fact ResolvedFact) {
@@ -234,6 +253,9 @@ func digValue(value any, parts []string) (any, bool) {
 
 func factChild(value any, part string) (any, bool) {
 	switch v := value.(type) {
+	case factBranch:
+		next, ok := v[part]
+		return next, ok
 	case map[string]any:
 		next, ok := v[part]
 		return next, ok
