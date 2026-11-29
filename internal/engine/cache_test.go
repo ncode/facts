@@ -409,10 +409,20 @@ func TestParseTTLDuration_matchesRubyUnits(t *testing.T) {
 		{input: "1 hour", want: time.Hour},
 		{input: "1 day", want: 24 * time.Hour},
 		{input: "10 ns", want: 0},
+		{input: "1000000000 NANOSECOND", want: time.Second},
+		{input: "1000000 MICROSECOND", want: time.Second},
+		{input: "1000 MILLISECOND", want: time.Second},
+		{input: "2 SECOND", want: 2 * time.Second},
+		{input: "2 MINUTE", want: 2 * time.Minute},
+		{input: "2 HOUR", want: 2 * time.Hour},
+		{input: "2 DAY", want: 48 * time.Hour},
+		{input: "1000000000 nanos", want: time.Second},
+		{input: "1000000 micros", want: time.Second},
+		{input: "1000 milis", want: time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			got, ok := parseTTLDuration(tt.input)
+			got, ok := parseTTLDuration(tt.input, nil)
 			if !ok {
 				t.Fatalf("parseTTLDuration(%q) ok = false, want true", tt.input)
 			}
@@ -423,11 +433,31 @@ func TestParseTTLDuration_matchesRubyUnits(t *testing.T) {
 	}
 }
 
+func TestNewFactCache_usesCanonicalUnitsAndRejectsOverflow(t *testing.T) {
+	cache := NewFactCache(t.TempDir(), []FactTTL{
+		{Fact: "uppercase", TTL: "2 HOURS"},
+		{Fact: "lowercase", TTL: "2 hours"},
+		{Fact: "wide_amount", TTL: "10000000000000 ns"},
+		{Fact: "overflow", TTL: "999999999999999999 hours"},
+		{Fact: "invalid", TTL: "1 fortnight"},
+	}, nil, discardLog())
+	for name, want := range map[string]time.Duration{
+		"uppercase": 2 * time.Hour, "lowercase": 2 * time.Hour, "wide_amount": 10000 * time.Second,
+	} {
+		if got := cache.ttls[name]; got != want {
+			t.Errorf("TTL %s = %v, want %v", name, got, want)
+		}
+	}
+	if len(cache.ttls) != 3 {
+		t.Errorf("cache TTLs = %v, want three valid entries", cache.ttls)
+	}
+}
+
 func TestParseTTLDuration_rejectsNegativeAndOverflowingValues(t *testing.T) {
 	tooManyHours := strconv.FormatInt(int64((time.Duration(1<<63-1)/time.Hour)+1), 10) + " h"
 	for _, input := range []string{"", "1 2 3", "abc seconds", "-1 seconds", "1 fortnight", tooManyHours} {
 		t.Run(input, func(t *testing.T) {
-			if got, ok := parseTTLDuration(input); ok {
+			if got, ok := parseTTLDuration(input, nil); ok {
 				t.Fatalf("parseTTLDuration(%q) = %v, true; want false", input, got)
 			}
 		})

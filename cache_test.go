@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -30,6 +31,30 @@ func redirectCacheDir(t *testing.T) string {
 	engine.DefaultCachePath = func() string { return dir }
 	t.Cleanup(func() { engine.DefaultCachePath = original })
 	return dir
+}
+
+func TestWithCache_logsInvalidTTLUnitThroughDiscovery(t *testing.T) {
+	cacheDir := redirectCacheDir(t)
+	config := writeTestFile(t, t.TempDir(), "facts.conf", `facts: { ttls: [{"facterversion": "1 fortnight"}] }`)
+	var diagnostics bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&diagnostics, nil))
+	eng, err := New(WithConfigFile(config), WithCache(), WithLogger(logger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "facterversion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value("facterversion"); err != nil || got != engine.Version {
+		t.Errorf("facterversion = %#v, %v, want resolved version", got, err)
+	}
+	if got := diagnostics.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "Could not parse time unit fortnights") {
+		t.Errorf("diagnostics = %q, want an invalid-unit error", got)
+	}
+	if entries, err := os.ReadDir(cacheDir); err != nil || len(entries) != 0 {
+		t.Errorf("cache contents = %v, %v, want empty", entries, err)
+	}
 }
 
 func TestWithCache_namedHitSkipsResolverAndPreservesTypes(t *testing.T) {

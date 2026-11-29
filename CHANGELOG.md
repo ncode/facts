@@ -74,6 +74,9 @@
 
 ### Fixed
 
+- Cache TTL units are case-insensitive. The Go library reports unsupported
+  units through its configured logger.
+
 - YAML symbol aliases give precedence to their literal keys. JSON output
   renders mixed YAML mappings and reports key collisions. YAML output
   preserves whitespace and numeric-looking strings when parsed.

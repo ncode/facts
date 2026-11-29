@@ -2,12 +2,8 @@ package engine
 
 import (
 	"fmt"
-	"log/slog"
-	"strconv"
 	"strings"
 )
-
-const rubyTTLUnits = "ns, nanos, nanoseconds, us, micros, microseconds, ms, milis, milliseconds, s, seconds, m, minutes, h, hours, d, days"
 
 // FactGroup is a named set of facts used by Facter's block/cache group CLI.
 type FactGroup struct {
@@ -71,104 +67,6 @@ func FormatFactGroups(groups []FactGroup) string {
 		}
 	}
 	return strings.TrimSuffix(b.String(), "\n")
-}
-
-// GroupTTLSeconds returns the configured TTL for fact in seconds.
-func GroupTTLSeconds(ttls []FactTTL, fact string, log *slog.Logger) (int64, bool) {
-	for _, ttl := range ttls {
-		if ttl.Fact != fact {
-			continue
-		}
-		seconds, ok := ttlSeconds(ttl.TTL, log)
-		return seconds, ok
-	}
-	return 0, false
-}
-
-func ttlSeconds(value string, log *slog.Logger) (int64, bool) {
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0, false
-	}
-	end := 0
-	if value[0] == '-' || value[0] == '+' {
-		end = 1
-	}
-	for end < len(value) && value[end] >= '0' && value[end] <= '9' {
-		end++
-	}
-	if end == 0 || value[:end] == "-" || value[:end] == "+" {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(value[:end], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	rest := strings.TrimSpace(value[end:])
-	unit := "ms"
-	if rest != "" {
-		if strings.ContainsAny(rest, " \t\n\r") {
-			return 0, false
-		}
-		unit = rest
-	}
-	multiplier, divisor, ok := ttlUnitScale(unit)
-	if !ok {
-		log.Error(fmt.Sprintf("Could not parse time unit %s (try %s)", rubyTTLLogUnit(unit), rubyTTLUnits))
-		return 0, false
-	}
-	return n * multiplier / divisor, true
-}
-
-func rubyTTLLogUnit(unit string) string {
-	if len(unit) > 2 && !strings.HasSuffix(unit, "s") {
-		return unit + "s"
-	}
-	return unit
-}
-
-func ttlUnitScale(unit string) (multiplier, divisor int64, ok bool) {
-	switch unit {
-	case "ns", "nanos", "nanosecond", "nanoseconds":
-		return 1, 1_000_000_000, true
-	case "us", "micros", "microsecond", "microseconds":
-		return 1, 1_000_000, true
-	case "ms", "milis", "millisecond", "milliseconds":
-		return 1, 1_000, true
-	case "s", "second", "seconds":
-		return 1, 1, true
-	case "m", "minute", "minutes":
-		return 60, 1, true
-	case "h", "hour", "hours":
-		return 3600, 1, true
-	case "d", "day", "days":
-		return 86400, 1, true
-	}
-	if strings.EqualFold(unit, "ns") || strings.EqualFold(unit, "nanos") || strings.EqualFold(unit, "nanosecond") || strings.EqualFold(unit, "nanoseconds") {
-		return 1, 1_000_000_000, true
-	}
-	if strings.EqualFold(unit, "us") || strings.EqualFold(unit, "micros") || strings.EqualFold(unit, "microsecond") || strings.EqualFold(unit, "microseconds") {
-		return 1, 1_000_000, true
-	}
-	if strings.EqualFold(unit, "ms") || strings.EqualFold(unit, "milis") || strings.EqualFold(unit, "millisecond") || strings.EqualFold(unit, "milliseconds") {
-		return 1, 1_000, true
-	}
-	if strings.EqualFold(unit, "s") || strings.EqualFold(unit, "second") || strings.EqualFold(unit, "seconds") {
-		return 1, 1, true
-	}
-	if strings.EqualFold(unit, "m") || strings.EqualFold(unit, "minute") || strings.EqualFold(unit, "minutes") {
-		return 60, 1, true
-	}
-	if strings.EqualFold(unit, "h") || strings.EqualFold(unit, "hour") || strings.EqualFold(unit, "hours") {
-		return 3600, 1, true
-	}
-	if strings.EqualFold(unit, "d") || strings.EqualFold(unit, "day") || strings.EqualFold(unit, "days") {
-		return 86400, 1, true
-	}
-	return 0, 0, false
 }
 
 // DisabledFactsWithGroups expands the disabled set into concrete fact

@@ -307,3 +307,12 @@ Registered fact normalization and typed decoding SHALL distinguish nil maps and 
 - **WHEN** a resolver returns a typed nil collection at the root or within a fact
 - **THEN** the canonical tree MUST preserve its nil state
 - **AND** decoding into a compatible nullable destination MUST preserve nil and a non-nil empty input MUST remain empty
+
+### Requirement: Cache TTL diagnostics come from discovery
+
+An Engine with a configured logger SHALL report an unsupported cache TTL unit at error severity during cache policy construction.
+
+#### Scenario: Unknown duration unit
+
+- **WHEN** a cache-enabled engine discovers facts with a configured TTL unit it does not recognize
+- **THEN** the supplied logger MUST receive the diagnostic and discovery MUST proceed without caching under that invalid rule

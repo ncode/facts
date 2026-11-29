@@ -91,6 +91,8 @@ Everything Ruby Facter documents for facter.conf:
 - `facts`: `blocklist` (fact and group names, quoted or bare, dotted names
   allowed), `ttls` (array of single-entry objects; values are Ruby TTL
   strings such as `30 days`, `1 hour`, `30 minutes`, or bare numbers).
+  TTL units are case-insensitive. The Go library reports unsupported units
+  through its configured logger.
   A `legacy` blocklist entry is inert: with legacy facts removed (ADR-0007)
   there is nothing for it to block — the config loads without error or
   warning and discovery output is unchanged.

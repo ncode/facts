@@ -244,7 +244,7 @@ func NewFactCache(dir string, ttls []FactTTL, groups []FactGroup, log *slog.Logg
 		cache.groups[group.Name] = group
 	}
 	for _, ttl := range ttls {
-		duration, ok := parseTTLDuration(ttl.TTL)
+		duration, ok := parseTTLDuration(ttl.TTL, log)
 		if ok {
 			cache.ttls[ttl.Fact] = duration
 		}
@@ -362,24 +362,29 @@ func windowsReservedCacheName(name string) bool {
 	return false
 }
 
-func parseTTLDuration(value string) (time.Duration, bool) {
+const rubyTTLUnits = "ns, nanos, nanoseconds, us, micros, microseconds, ms, milis, milliseconds, s, seconds, m, minutes, h, hours, d, days"
+
+func parseTTLDuration(value string, log *slog.Logger) (time.Duration, bool) {
 	fields := strings.Fields(value)
 	if len(fields) == 0 || len(fields) > 2 {
 		return 0, false
 	}
-	amount, err := strconv.Atoi(fields[0])
+	amount, err := strconv.ParseInt(fields[0], 10, 64)
 	if err != nil || amount < 0 {
 		return 0, false
 	}
 	unit := ""
 	if len(fields) == 2 {
-		unit = fields[1]
+		unit = strings.ToLower(fields[1])
 	}
 	if len(unit) > 2 && !strings.HasSuffix(unit, "s") {
 		unit += "s"
 	}
 	multiplier, ok := ttlUnitMultiplier(unit)
 	if !ok {
+		if log != nil {
+			log.Error(fmt.Sprintf("Could not parse time unit %s (try %s)", unit, rubyTTLUnits))
+		}
 		return 0, false
 	}
 	if multiplier > 0 && time.Duration(amount) > time.Duration(1<<63-1)/multiplier {
