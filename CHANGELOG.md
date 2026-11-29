@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- HOCON quotes literal `include` keys. YAML preserves the types of integral floats, infinities, NaN and native date or timestamp values.
+
 - Looking up an unknown literal fact or an external-only fact now skips unrelated core probes, including expensive Windows discovery commands.
 
 - On multihomed systems, the top-level IPv4 address, network, netmask and DHCP server now come from the selected primary interface.

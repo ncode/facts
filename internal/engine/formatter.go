@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // FormatOptions selects the presentation format for a Projection.
@@ -211,7 +213,7 @@ func yamlKey(value string) string {
 }
 
 func hoconKey(value string) string {
-	if isPlainOutputKey(value, false) {
+	if value != "include" && isPlainOutputKey(value, false) {
 		return value
 	}
 	return quoteOutputString(value)
@@ -324,8 +326,15 @@ func yamlScalar(value any) string {
 		return strconv.Quote(v)
 	case int:
 		return strconv.Itoa(v)
+	case float32:
+		return yamlFloat(float64(v), 32)
 	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
+		return yamlFloat(v, 64)
+	case time.Time:
+		if v.Location() == time.UTC && v.Equal(v.Truncate(24*time.Hour)) {
+			return v.Format(time.DateOnly)
+		}
+		return v.Format(time.RFC3339Nano)
 	case bool:
 		return strconv.FormatBool(v)
 	case map[string]any:
@@ -351,6 +360,22 @@ func yamlScalar(value any) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+func yamlFloat(value float64, bits int) string {
+	switch {
+	case math.IsNaN(value):
+		return ".nan"
+	case math.IsInf(value, 1):
+		return ".inf"
+	case math.IsInf(value, -1):
+		return "-.inf"
+	}
+	text := strconv.FormatFloat(value, 'f', -1, bits)
+	if !strings.Contains(text, ".") {
+		return text + ".0"
+	}
+	return text
 }
 
 func isPlainHOCONString(value string) bool {

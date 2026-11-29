@@ -16,3 +16,12 @@ of their keys. Formatting reports a collision before writing any output.
 Dotted lookup prefers an exact string key and reports an ambiguous alias as
 missing. When YAML symbol normalization encounters a symbol alias and its
 literal key, it uses the literal value consistently.
+
+HOCON quotes the literal object key `include` because an unquoted occurrence
+at the start of a field introduces an include directive.
+
+YAML emits integral floats with a decimal point, retains the sign of zero,
+and uses `.nan`, `.inf` and `-.inf` for nonfinite values. A native UTC
+midnight value uses an ISO date. Other native time values use RFC 3339 with
+fractional seconds as needed. This repairs the scalar types consumers recover
+from machine output and retains the existing normalization of external inputs.

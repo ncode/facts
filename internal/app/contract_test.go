@@ -13,10 +13,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -565,6 +567,46 @@ func TestRun_yamlOutputRoundTripsScalarStrings(t *testing.T) {
 	for name, want := range map[string]string{"version": "1e3", "padded": " demo ", "marker": "- field"} {
 		if value := got["path"][name]; value != want {
 			t.Errorf("YAML path.%s = %#v, want %q", name, value, want)
+		}
+	}
+}
+
+func TestRun_yamlPreservesNativeScalars(t *testing.T) {
+	dir := t.TempDir()
+	const data = "path: {reading: 3.0, zero: -0.0, unavailable: .nan, high: .inf, low: -.inf, expires: 2030-01-01, text: '3.0'}"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]map[string]any
+	if err := yaml.Unmarshal(stdout.Bytes(), &values); err != nil {
+		t.Fatal(err)
+	}
+	got := values["path"]
+	zero, zOK := got["zero"].(float64)
+	nan, nOK := got["unavailable"].(float64)
+	if got["reading"] != 3.0 || !zOK || zero != 0 || !math.Signbit(zero) || !nOK || !math.IsNaN(nan) ||
+		got["high"] != math.Inf(1) || got["low"] != math.Inf(-1) || got["text"] != "3.0" ||
+		got["expires"] != time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) {
+		t.Errorf("decoded YAML scalar types or values changed: %#v", got)
+	}
+}
+
+func TestRun_hoconQuotesIncludeKeys(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), []byte(`{"path":{"include":"include","rows":[{"include":"enabled"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"include"=include`, `"include"=enabled`} {
+		if !strings.Contains(stdout.String(), field) {
+			t.Errorf("HOCON missing %s in %s", field, stdout.String())
 		}
 	}
 }
