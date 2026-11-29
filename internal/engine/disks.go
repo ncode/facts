@@ -338,6 +338,14 @@ func parseLinuxLSBLKPropertyLine(line string) map[string]string {
 			for i < len(line) {
 				switch line[i] {
 				case '\\':
+					if i+3 < len(line) && line[i+1] == 'x' {
+						decoded, err := strconv.ParseUint(line[i+2:i+4], 16, 8)
+						if err == nil {
+							builder.WriteByte(byte(decoded))
+							i += 4
+							continue
+						}
+					}
 					if i+1 < len(line) {
 						i++
 						builder.WriteByte(line[i])
@@ -1563,7 +1571,10 @@ func mountpointsFact(entries []mountEntry, stat func(string) (mountStat, bool)) 
 }
 
 func skipMountEntry(entry mountEntry) bool {
-	return (strings.HasPrefix(entry.Path, "/proc") || strings.HasPrefix(entry.Path, "/sys")) && entry.Filesystem != "tmpfs" || entry.Filesystem == "autofs"
+	path := entry.Path
+	special := path == "/proc" || strings.HasPrefix(path, "/proc/") ||
+		path == "/sys" || strings.HasPrefix(path, "/sys/")
+	return special && entry.Filesystem != "tmpfs" || entry.Filesystem == "autofs"
 }
 
 func currentZFSFacts(goos string, run commandRunner) []ResolvedFact {

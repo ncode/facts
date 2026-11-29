@@ -607,13 +607,12 @@ func linuxPrimaryInterface(procRoute string, interfaces map[string]any, run comm
 
 func linuxPrimaryInterfaceFromIPRoute(output string) string {
 	for line := range strings.SplitSeq(output, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "default") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "default" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) > 4 {
-			return fields[4]
+		if dev := slices.Index(fields, "dev"); dev >= 0 && dev+1 < len(fields) && !slices.Contains(fields[dev+2:], "linkdown") {
+			return fields[dev+1]
 		}
 	}
 	return ""

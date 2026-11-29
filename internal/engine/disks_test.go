@@ -148,13 +148,14 @@ func TestPartitionsFactReturnsNilForEmptyPartitions(t *testing.T) {
 func TestParseLinuxLSBLKPropertyLineHandlesQuotedAndUnquotedValues(t *testing.T) {
 	t.Parallel()
 
-	line := `NAME="sda1" FSTYPE=ext4 LABEL="data \"disk\"" EMPTY="" BROKEN="unterminated`
+	line := `NAME="sda1" FSTYPE=ext4 LABEL="data \"disk\"" PARTLABEL="daily\x20\x22copy\x22\x5c\xc3\xa9" EMPTY="" BROKEN="unterminated`
 	got := parseLinuxLSBLKPropertyLine(line)
 	want := map[string]string{
-		"NAME":   "sda1",
-		"FSTYPE": "ext4",
-		"LABEL":  `data "disk"`,
-		"BROKEN": "unterminated",
+		"NAME":      "sda1",
+		"FSTYPE":    "ext4",
+		"LABEL":     `data "disk"`,
+		"PARTLABEL": `daily "copy"\é`,
+		"BROKEN":    "unterminated",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseLinuxLSBLKPropertyLine(%q) = %#v, want %#v", line, got, want)
@@ -1720,6 +1721,22 @@ func TestMountpointsFactIncludesEmptyOptionsForParsedMountEntries(t *testing.T) 
 	}
 	if len(options) != 0 {
 		t.Fatalf("options = %#v, want empty", options)
+	}
+}
+
+func TestMountpointsFactFiltersSpecialDirectoriesAtPathBoundaries(t *testing.T) {
+	entries := parseLinuxMountEntries("/dev/a /system-data ext4 rw 0 0\n/dev/b /processing ext4 rw 0 0\n" +
+		"proc /proc proc rw 0 0\nsysfs /sys/kernel sysfs rw 0 0\n")
+	got := mountpointsFact(entries, func(string) (mountStat, bool) { return mountStat{}, false })
+	for path, device := range map[string]string{"/system-data": "/dev/a", "/processing": "/dev/b"} {
+		if mount, ok := got[path].(map[string]any); !ok || mount["device"] != device {
+			t.Errorf("mountpoints[%q] = %#v, want device %q", path, got[path], device)
+		}
+	}
+	for _, path := range []string{"/proc", "/sys/kernel"} {
+		if _, ok := got[path]; ok {
+			t.Errorf("special mount %q is present", path)
+		}
 	}
 }
 

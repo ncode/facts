@@ -2794,6 +2794,19 @@ func TestCurrentNetworkingDataLinuxPrimaryInterfaceFallsBackToFirstNonIgnoredBin
 	}
 }
 
+func TestLinuxPrimaryInterfaceParsesDirectDefaultRoutes(t *testing.T) {
+	for _, test := range []struct{ route, device string }{
+		{"default dev ppp0", "ppp0"},
+		{"default dev ppp0 scope link", "ppp0"},
+		{"default dev down0 linkdown\ndefault dev ppp0", "ppp0"},
+		{"default dev linkdown scope link", "linkdown"},
+	} {
+		if got := linuxPrimaryInterfaceFromIPRoute(test.route); got != test.device {
+			t.Errorf("route %q selected %q, want %q", test.route, got, test.device)
+		}
+	}
+}
+
 func TestDomainFromFQDN(t *testing.T) {
 	tests := []struct {
 		name     string

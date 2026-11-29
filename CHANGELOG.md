@@ -74,6 +74,10 @@
 
 ### Fixed
 
+- Linux discovery handles gateway-free default routes, retains ordinary mounts
+  with names that start like special filesystem paths, and decodes escaped
+  partition labels.
+
 - YAML and HOCON keep mixed scalar-key mappings structured and report key
   collisions. HOCON preserves strings that resemble other scalar types, and
   dotted lookups report ambiguous key spellings as missing.
