@@ -10,17 +10,38 @@ import (
 	"unicode"
 )
 
-func validateDecodeNulls(encoded []byte, target reflect.Type) error {
+// Keep ordinary slice and dynamic decodes on their single-pass path.
+func containsFixedArray(target reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[target] {
+		return false
+	}
+	seen[target] = true
+	switch target.Kind() {
+	case reflect.Array:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		return containsFixedArray(target.Elem(), seen)
+	case reflect.Struct:
+		for i := range target.NumField() {
+			if containsFixedArray(target.Field(i).Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validateDecodeShape(encoded []byte, target reflect.Type) error {
 	var wire any
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
 	if err := decoder.Decode(&wire); err != nil {
 		return err
 	}
-	return checkDecodeNulls(wire, target, "$", make(map[reflect.Type][]decodeField))
+	return checkDecodeShape(wire, target, "$", make(map[reflect.Type][]decodeField))
 }
 
-func checkDecodeNulls(value any, target reflect.Type, path string, fields map[reflect.Type][]decodeField) error {
+func checkDecodeShape(value any, target reflect.Type, path string, fields map[reflect.Type][]decodeField) error {
 	unmarshaler := reflect.TypeFor[json.Unmarshaler]()
 	if target.Implements(unmarshaler) || reflect.PointerTo(target).Implements(unmarshaler) {
 		return nil
@@ -34,19 +55,21 @@ func checkDecodeNulls(value any, target reflect.Type, path string, fields map[re
 		}
 	}
 	if target.Kind() == reflect.Pointer {
-		return checkDecodeNulls(value, target.Elem(), path, fields)
+		return checkDecodeShape(value, target.Elem(), path, fields)
 	}
 	switch value := value.(type) {
 	case []any:
 		switch target.Kind() {
 		case reflect.Array:
-			value = value[:min(len(value), target.Len())]
+			if len(value) != target.Len() {
+				return fmt.Errorf("array at %s has length %d, want %d for %s", path, len(value), target.Len(), target)
+			}
 		case reflect.Slice:
 		default:
 			return nil
 		}
 		for i, item := range value {
-			if err := checkDecodeNulls(item, target.Elem(), fmt.Sprintf("%s[%d]", path, i), fields); err != nil {
+			if err := checkDecodeShape(item, target.Elem(), fmt.Sprintf("%s[%d]", path, i), fields); err != nil {
 				return err
 			}
 		}
@@ -80,7 +103,7 @@ func checkDecodeNulls(value any, target reflect.Type, path string, fields map[re
 				}
 			}
 			if fieldType != nil {
-				if err := checkDecodeNulls(item, fieldType, fmt.Sprintf("%s[%q]", path, key), fields); err != nil {
+				if err := checkDecodeShape(item, fieldType, fmt.Sprintf("%s[%q]", path, key), fields); err != nil {
 					return err
 				}
 			}

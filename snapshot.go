@@ -49,7 +49,8 @@ func (s *Snapshot) All() iter.Seq2[string, any] {
 // only from the resolved Snapshot — it never resolves facts itself. It works
 // uniformly for core, custom, and external facts, whatever source won
 // precedence. A shape mismatch, including explicit null for a non-nullable
-// destination, returns an error and the zero T. Numbers decoded into dynamic
+// destination or a sequence with the wrong fixed-array length, returns an error
+// and the zero T. Numbers decoded into dynamic
 // interface values are json.Number. A missing fact returns an error satisfying
 // errors.Is(err, ErrFactNotFound).
 func As[T any](s *Snapshot, query string) (T, error) {
@@ -66,8 +67,9 @@ func As[T any](s *Snapshot, query string) (T, error) {
 	if err != nil {
 		return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
 	}
-	if bytes.Contains(encoded, []byte("null")) {
-		if err := validateDecodeNulls(encoded, reflect.TypeFor[T]()); err != nil {
+	target := reflect.TypeFor[T]()
+	if bytes.Contains(encoded, []byte("null")) || bytes.IndexByte(encoded, '[') >= 0 && containsFixedArray(target, make(map[reflect.Type]bool)) {
+		if err := validateDecodeShape(encoded, target); err != nil {
 			return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)
 		}
 	}

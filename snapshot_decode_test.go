@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,5 +57,56 @@ func TestAs_preservesExplicitNullAndExactDynamicNumbers(t *testing.T) {
 	}
 	if got, err := As[decodeNull](snap, "audit_decode.item"); err != nil || got != "null" {
 		t.Errorf("custom null handling = %q, %v", got, err)
+	}
+}
+
+type decodeArrayLength [1]int
+
+func (v *decodeArrayLength) UnmarshalJSON(data []byte) error {
+	var values []int
+	if err := json.Unmarshal(data, &values); err != nil {
+		return err
+	}
+	v[0] = len(values)
+	return nil
+}
+
+func TestAs_requiresExactArrayDimensions(t *testing.T) {
+	eng, err := New(WithFact("path", func(context.Context) (any, error) {
+		return map[string]any{"values": []int{1, 2, 3}, "rows": [][]int{{1, 2}, {3}}, "empty": []int{}, "group": map[string]any{"items": []int{9}}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := As[[2]int](snap, "path.values"); err == nil || got != [2]int{} {
+		t.Errorf("truncated decode = %v, %v", got, err)
+	}
+	if got, err := As[[4]int](snap, "path.values"); err == nil || got != [4]int{} {
+		t.Errorf("padded decode = %v, %v", got, err)
+	}
+	if got, err := As[[3]int](snap, "path.values"); err != nil || got != [3]int{1, 2, 3} {
+		t.Errorf("exact decode = %v, %v", got, err)
+	}
+	if _, err := As[[0]int](snap, "path.empty"); err != nil {
+		t.Error(err)
+	}
+	if got, err := As[[]int](snap, "path.values"); err != nil || !slices.Equal(got, []int{1, 2, 3}) {
+		t.Errorf("slice decode = %v, %v", got, err)
+	}
+	type record struct {
+		Rows *[][2]int `json:"rows"`
+	}
+	if got, err := As[record](snap, "path"); err == nil || !strings.Contains(err.Error(), `$["rows"][1]`) || got.Rows != nil {
+		t.Errorf("nested struct decode = %v, %v", got, err)
+	}
+	if got, err := As[map[string][2]int](snap, "path.group"); err == nil || !strings.Contains(err.Error(), `$["items"]`) || got != nil {
+		t.Errorf("nested map decode = %v, %v", got, err)
+	}
+	if got, err := As[decodeArrayLength](snap, "path.values"); err != nil || got != (decodeArrayLength{3}) {
+		t.Errorf("custom decode = %v, %v", got, err)
 	}
 }
