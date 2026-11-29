@@ -35,6 +35,8 @@ func TestCoreDiscovery_scopesKnownRootsAndSharesDependencies(t *testing.T) {
 		wantVirtual  bool
 	}{
 		{[]string{"os.name"}, false, false},
+		{[]string{"os.name", "unknown"}, false, false},
+		{[]string{"unknown.child"}, false, false},
 		{[]string{"os.name", "kernel.release", "virtual", "is_virtual", "hypervisors"}, false, true},
 		{[]string{"os.name", "unknown.*"}, true, true},
 	} {
@@ -60,6 +62,18 @@ func TestCoreDiscovery_scopesKnownRootsAndSharesDependencies(t *testing.T) {
 		if count > 1 || (count == 1) != test.wantVirtual {
 			t.Errorf("queries %v: virtualization probe ran %d times", test.queries, count)
 		}
+	}
+}
+
+func TestCoreDiscovery_missingWindowsRootSkipsProbes(t *testing.T) {
+	s, host := scopedCoreFixture(t)
+	host.platform = "windows"
+	facts := buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{"facterversion", "missing_root"}), nil)
+	if len(facts) != 1 || facts[0].Name != "facterversion" {
+		t.Errorf("selected %d core facts, want only facterversion", len(facts))
+	}
+	if len(host.runCalls)+len(host.readDirCalls)+len(host.readFileCalls)+len(host.globCalls) != 0 {
+		t.Error("missing root triggered Windows probes")
 	}
 }
 

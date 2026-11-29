@@ -77,6 +77,8 @@
 
 ### Fixed
 
+- Looking up an unknown literal fact or an external-only fact now skips unrelated core probes, including expensive Windows discovery commands.
+
 - On multihomed systems, the top-level IPv4 address, network, netmask and DHCP server now come from the selected primary interface.
 
 - Dotted lookups and disable rules now reach fields inside registered arrays and slices of typed string-keyed maps.

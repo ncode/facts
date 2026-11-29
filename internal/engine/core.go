@@ -65,16 +65,10 @@ func coreQueryRoots(queries []string) map[string]bool {
 	if len(queries) == 0 {
 		return nil
 	}
-	known := make(map[string]bool)
-	for _, descriptor := range coreFactDescriptors {
-		for _, root := range descriptor.emittedRoots {
-			known[root] = true
-		}
-	}
 	roots := make(map[string]bool, len(queries))
 	for _, query := range queries {
 		root, _, _ := strings.Cut(strings.ToLower(query), ".")
-		if !known[root] || strings.Contains(query, "*") {
+		if strings.Contains(query, "*") {
 			return nil
 		}
 		roots[root] = true

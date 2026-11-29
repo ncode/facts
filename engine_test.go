@@ -531,17 +531,22 @@ func TestExternalFactOverridesRegisteredAndCore(t *testing.T) {
 
 	eng, err := New(
 		WithFact("site_role", func(context.Context) (any, error) { return "from-registered", nil }),
+		WithFact("site_only", func(context.Context) (any, error) { return "registered", nil }),
 		WithExternalDirs(externalDir),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := eng.Discover(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := snap.Value("site_role"); got != "from-external" {
-		t.Fatalf("Value(site_role) = %#v, want external fact winning precedence", got)
+	for _, queries := range [][]string{nil, {"site_role", "site_only", "facterversion", "missing_root"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"site_role": "from-external", "site_only": "registered"} {
+			if got, err := snap.Value(name); got != want || err != nil {
+				t.Errorf("queries %v: Value(%q) = %v, %v, want %q", queries, name, got, err, want)
+			}
+		}
 	}
 }
 
