@@ -1006,3 +1006,11 @@ func TestFormatJSON_normalizesNamedMixedMapInTypedRows(t *testing.T) {
 		t.Errorf("collision output = %q, %v", got, err)
 	}
 }
+
+func TestRewriteLegacyKeysGreedyMatch(t *testing.T) {
+	const line = "    \"日本語\" => \"a\\\" => b\"\n    \"\" => 2\n    plain\n"
+	want := "    日本語\" => \"a\\ => b\"\n     => 2\n    plain\n"
+	if got := rewriteLegacyKeys(line, false, -1); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

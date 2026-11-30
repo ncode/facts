@@ -34,6 +34,8 @@
 
 ### Changed
 
+- Reduce typed decode and legacy formatting overhead for large structured facts.
+
 - Cloud discovery reuses an unavailable token endpoint result within one run and renegotiates when the service requires authentication.
 
 - Windows queries can collect a single package source or DMI class. Full Windows inventory batches compatible PowerShell queries.
