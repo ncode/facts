@@ -34,6 +34,8 @@
 
 ### Changed
 
+- Cloud discovery reuses an unavailable token endpoint result within one run and renegotiates when the service requires authentication.
+
 - Windows queries can collect a single package source or DMI class. Full Windows inventory batches compatible PowerShell queries.
 
 - Eligible CLI identity queries skip unrelated system and network probes. Wildcards under a known root limit core discovery to the categories that supply that root.
