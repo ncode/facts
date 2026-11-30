@@ -34,6 +34,8 @@
 
 ### Changed
 
+- Replacing many independent structured facts avoids repeatedly scanning unrelated paths.
+
 - Large groups of dotted facts reuse tree branches during assembly, reducing
   memory allocation and processing time.
 
