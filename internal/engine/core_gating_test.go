@@ -155,7 +155,7 @@ func TestResolveCoreFactDescriptors_probeCountsEveryCatalogRow(t *testing.T) {
 			for _, root := range descriptor.emittedRoots {
 				allDisabled[root] = true
 			}
-			resolveCoreFactDescriptors(&coreFactBuild{}, allDisabled, []coreFactDescriptor{observed})
+			resolveCoreFactDescriptors(&coreFactBuild{s: NewSessionContext(t.Context())}, allDisabled, []coreFactDescriptor{observed}, nil, nil)
 			want := 0
 			if descriptor.policy == coreFactAlwaysEager {
 				want = 1
@@ -169,7 +169,7 @@ func TestResolveCoreFactDescriptors_probeCountsEveryCatalogRow(t *testing.T) {
 			}
 			calls = 0
 			delete(allDisabled, descriptor.emittedRoots[0])
-			resolveCoreFactDescriptors(&coreFactBuild{}, allDisabled, []coreFactDescriptor{observed})
+			resolveCoreFactDescriptors(&coreFactBuild{s: NewSessionContext(t.Context())}, allDisabled, []coreFactDescriptor{observed}, nil, nil)
 			if calls != 1 {
 				t.Fatalf("catalog row %d one-kept resolver calls = %d, want 1", i, calls)
 			}

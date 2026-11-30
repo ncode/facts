@@ -8,6 +8,12 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
+    inputs:
+      commit:
+        description: Exact commit to validate before release
+        required: true
+        type: string
 
 env:
   CI: true
@@ -27,8 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout current PR
+      - name: Checkout the commit to validate
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Test in container
         shell: bash
@@ -86,8 +94,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout current PR
+      - name: Checkout the commit to validate
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -183,6 +193,7 @@ jobs:
 
   cross_compile:
     name: Cross compile ${{ matrix.goos }}/${{ matrix.goarch }}
+    if: inputs.commit == ''
     strategy:
       fail-fast: false
       matrix:
@@ -241,3 +252,20 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: go build ./...
+
+  release_gate:
+    name: Require successful Linux workload checks
+    if: ${{ always() && inputs.commit != '' }}
+    needs: [linux_container_tests, linux_distro_fact_tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both workload results to succeed
+        env:
+          CONTAINER_RESULT: ${{ needs.linux_container_tests.result }}
+          DISTRO_RESULT: ${{ needs.linux_distro_fact_tests.result }}
+        run: |
+          if [ "$CONTAINER_RESULT" != success ] || [ "$DISTRO_RESULT" != success ]; then
+            printf 'Linux workload results were %s for containers and %s for distros\n' "$CONTAINER_RESULT" "$DISTRO_RESULT" >&2
+            exit 1
+          fi

@@ -141,7 +141,7 @@ matrix.
 | illumos | amd64 | VM job + release-gate fact set | [illumos facts](docs/supported-facts/illumos.md) |
 | Plan 9 | amd64 | facts-lab release gate | [Plan 9 facts](docs/supported-facts/plan9.md) |
 
-Requires Go 1.26+.
+Requires Go 1.26.11+.
 
 <br>
 

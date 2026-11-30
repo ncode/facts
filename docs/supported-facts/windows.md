@@ -59,7 +59,7 @@ $ facts --json
 | `dmi.product.name` | `string` | yes | The product name of the system (the hardware model on macOS). |
 | `dmi.product.serial_number` | `string` | yes | The serial number of the system. |
 | `dmi.product.uuid` | `string` | yes | The hardware UUID of the system. |
-| `ec2_metadata` | `map` | yes | The EC2 instance metadata tree, on AWS instances. |
+| `ec2_metadata` | `map` | yes | EC2 instance metadata on AWS instances, with role credential branches omitted. |
 | `ec2_userdata` | `string` | yes | The EC2 instance user data, on AWS instances that define it. |
 | `facterversion` | `string` | no | The Facter compatibility version of the Facts engine. |
 | `fips_enabled` | `boolean` | no | Whether the platform enforces FIPS-validated cryptography. |
@@ -126,8 +126,8 @@ $ facts --json
 | `os.family` | `string` | no | The operating system family, such as Debian, RedHat, Darwin, windows, or Plan 9. |
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.windows.display_version` | `string` | yes | The Windows display version, such as 24H2 (Windows 10 20H2 and later). |
 | `os.windows.edition_id` | `string` | no | The Windows edition identifier, such as ServerDatacenter. |
 | `os.windows.installation_type` | `string` | no | The Windows installation type, such as Server or Client. |

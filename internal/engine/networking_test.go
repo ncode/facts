@@ -47,7 +47,7 @@ func TestNetworkingDHCPFactUsesPrimaryInterfaceDHCPValue(t *testing.T) {
 		},
 	}
 
-	if got, want := networkingDHCPFact(interfaces, "10.0.0.12"), "10.0.0.1"; got != want {
+	if got, want := networkingDHCPValue("linux", interfaces, "eth0"), interfaces["eth0"].(map[string]any)["dhcp"]; got != want {
 		t.Fatalf("networkingDHCPFact() = %q, want %q", got, want)
 	}
 }
@@ -878,7 +878,7 @@ func TestNetworkingDHCPFactIsEmptyWithoutPrimaryDHCPValue(t *testing.T) {
 		"eth0": map[string]any{"bindings": []any{map[string]any{"address": "10.0.0.12"}}},
 	}
 
-	if got := networkingDHCPFact(interfaces, "10.0.0.12"); got != "" {
+	if got := networkingDHCPValue("linux", interfaces, "eth0"); got != "" {
 		t.Fatalf("networkingDHCPFact() = %q, want empty", got)
 	}
 }
@@ -890,7 +890,7 @@ func TestNetworkingDHCPValueKeepsNetBSDAbsentWithoutSource(t *testing.T) {
 		"vioif0": map[string]any{"bindings": []any{map[string]any{"address": "10.0.0.12"}}},
 	}
 
-	if got := networkingDHCPValue("netbsd", interfaces, "10.0.0.12"); got != nil {
+	if got := networkingDHCPValue("netbsd", interfaces, "vioif0"); got != nil {
 		t.Fatalf("networkingDHCPValue(netbsd) = %#v, want nil", got)
 	}
 }
@@ -944,9 +944,10 @@ func TestCurrentNetworkingDataExpandsFreeBSDInterfaceBindings(t *testing.T) {
 func TestCurrentNetworkingDataFreeBSDPreservesDHCPForPrimaryInterface(t *testing.T) {
 	t.Parallel()
 
+	const wantDHCP = "192.0.2.6"
 	interfaces := map[string]any{
 		"em0": map[string]any{
-			"dhcp": "192.168.158.6",
+			"dhcp": wantDHCP,
 			"bindings": []any{
 				map[string]any{"address": "192.168.1.2", "netmask": "255.255.255.0", "network": "192.168.1.0"},
 			},
@@ -964,8 +965,8 @@ func TestCurrentNetworkingDataFreeBSDPreservesDHCPForPrimaryInterface(t *testing
 	if primary != "em0" {
 		t.Fatalf("primary = %q, want em0", primary)
 	}
-	if dhcp := networkingDHCPFact(got, "192.168.1.2"); dhcp != "192.168.158.6" {
-		t.Fatalf("networkingDHCPFact() = %q, want 192.168.158.6", dhcp)
+	if dhcp := networkingDHCPValue("freebsd", got, primary); dhcp != wantDHCP {
+		t.Fatalf("primary DHCP = %v, want %s", dhcp, wantDHCP)
 	}
 }
 
@@ -1313,7 +1314,7 @@ func TestCurrentNetworkingDataAddsFreeBSDDHCPServer(t *testing.T) {
 	if em0["dhcp"] != "192.168.1.1" {
 		t.Fatalf("em0 dhcp = %#v, want 192.168.1.1", em0["dhcp"])
 	}
-	if dhcp := networkingDHCPFact(got, "192.168.1.2"); dhcp != "192.168.1.1" {
+	if dhcp := networkingDHCPValue("freebsd", got, primary); dhcp != em0["dhcp"] {
 		t.Fatalf("networkingDHCPFact() = %q, want 192.168.1.1", dhcp)
 	}
 }
@@ -1609,7 +1610,7 @@ func TestCurrentNetworkingDataAddsIllumosDHCPServer(t *testing.T) {
 	if got, want := vioif0["ip"], "192.168.122.240"; got != want {
 		t.Fatalf("vioif0 ip = %#v, want %#v", got, want)
 	}
-	if dhcp := networkingDHCPFact(got, "192.168.122.240"); dhcp != "192.168.122.1" {
+	if dhcp := networkingDHCPValue("illumos", got, primary); dhcp != vioif0["dhcp"] {
 		t.Fatalf("networkingDHCPFact() = %q, want 192.168.122.1", dhcp)
 	}
 }
@@ -2797,6 +2798,19 @@ func TestCurrentNetworkingDataLinuxPrimaryInterfaceFallsBackToFirstNonIgnoredBin
 	primary := linuxPrimaryInterface("", interfaces, func(string, ...string) string { return "" })
 	if primary != "ens160" {
 		t.Fatalf("primary = %q, want first non-ignored binding ens160", primary)
+	}
+}
+
+func TestLinuxPrimaryInterfaceParsesDirectDefaultRoutes(t *testing.T) {
+	for _, test := range []struct{ route, device string }{
+		{"default dev ppp0", "ppp0"},
+		{"default dev ppp0 scope link", "ppp0"},
+		{"default dev down0 linkdown\ndefault dev ppp0", "ppp0"},
+		{"default dev linkdown scope link", "linkdown"},
+	} {
+		if got := linuxPrimaryInterfaceFromIPRoute(test.route); got != test.device {
+			t.Errorf("route %q selected %q, want %q", test.route, got, test.device)
+		}
 	}
 }
 

@@ -1,6 +1,35 @@
 package engine
 
-import "testing"
+import (
+	"fmt"
+	"math"
+	"testing"
+)
+
+func TestMountpointsFact_largeByteCounts(t *testing.T) {
+	const blocks = 4194304
+	const blockSize = 4096
+	const free = blocks / 2
+	mount := mountpointsFact([]mountEntry{{Path: "/fixture"}}, func(string) (mountStat, bool) {
+		return mountStat{
+			SizeBytes:      statfsNativeBlockBytes(uint64(blocks), blockSize),
+			AvailableBytes: statfsNativeBlockBytes(int64(free), blockSize),
+			UsedBytes:      statfsNativeUsedBytes(uint64(blocks), uint64(free), blockSize),
+		}, true
+	})["/fixture"].(map[string]any)
+	for name, want := range map[string]string{
+		"size_bytes": "17179869184", "available_bytes": "8589934592", "used_bytes": "8589934592",
+		"size": "16.00 GiB", "capacity": "50.00%",
+	} {
+		if got := fmt.Sprint(mount[name]); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	large := statfsBlockBytes(^uint64(0), blockSize)
+	if got := filesystemCapacity(large, large); got != "50.00%" {
+		t.Errorf("capacity at maximum byte counts = %q, want 50.00%%", got)
+	}
+}
 
 func TestStatfsBlockBytesRejectsZeroInputs(t *testing.T) {
 	t.Parallel()
@@ -16,8 +45,8 @@ func TestStatfsBlockBytesRejectsZeroInputs(t *testing.T) {
 func TestStatfsBlockBytesClampsOverflowOnAllPlatforms(t *testing.T) {
 	t.Parallel()
 
-	if got := statfsBlockBytes(^uint64(0), 4096); got != maxInt {
-		t.Fatalf("statfsBlockBytes(overflow) = %d, want maxInt", got)
+	if got := statfsBlockBytes(^uint64(0), 4096); got != math.MaxInt64 {
+		t.Fatalf("statfsBlockBytes(overflow) = %d, want math.MaxInt64", got)
 	}
 }
 
@@ -41,8 +70,8 @@ func TestStatfsUsedBlockBytesClampsAfterSubtractingFreeBlocks(t *testing.T) {
 
 func TestStatfsUsedBlockBytesClampsOverflow(t *testing.T) {
 	got := statfsUsedBlockBytes(^uint64(0), 0, 4096)
-	if got != maxInt {
-		t.Fatalf("statfsUsedBlockBytes() = %d, want maxInt", got)
+	if got != math.MaxInt64 {
+		t.Fatalf("statfsUsedBlockBytes() = %d, want math.MaxInt64", got)
 	}
 }
 

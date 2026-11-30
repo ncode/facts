@@ -89,12 +89,14 @@ func (externalFactOSHost) externalFactResolutionRunning() bool {
 }
 
 type externalFactLoader struct {
-	s          *Session
-	mode       externalFactLoaderMode
-	dirs       []string
-	blocked    map[string]bool
-	host       externalFactLoaderHost
-	includeEnv bool
+	s           *Session
+	mode        externalFactLoaderMode
+	dirs        []string
+	blocked     map[string]bool
+	host        externalFactLoaderHost
+	includeEnv  bool
+	cache       *FactCache
+	cacheWrites *[]externalCacheWrite
 }
 
 func (l externalFactLoader) withDefaults() externalFactLoader {
@@ -119,8 +121,8 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 	if err != nil {
 		return nil, err
 	}
-	if l.includeEnv {
-		envFacts, err := loadExternalEnvFacts(l.host.environ())
+	if l.includeEnv && l.s.Context().Err() == nil {
+		envFacts, err := loadExternalEnvFacts(l.host.environ(), l.cache != nil)
 		if err != nil {
 			if l.mode == externalFactLoaderCLI {
 				return nil, err
@@ -156,7 +158,10 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 			return strings.Compare(b.Name(), a.Name())
 		})
 		for _, entry := range entries {
-			if l.blocked[entry.Name()] {
+			if l.s.Context().Err() != nil {
+				return facts, failures, nil
+			}
+			if l.blocked[strings.ToLower(entry.Name())] {
 				l.s.debug(fmt.Sprintf("External fact file %s blocked.", entry.Name()))
 				continue
 			}
@@ -191,13 +196,22 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				failures = append(failures, err)
 				continue
 			}
+			if l.cache != nil {
+				origin, err := filepath.Abs(path)
+				if err != nil {
+					origin = path
+				}
+				for i := range loaded {
+					loaded[i].source = origin
+				}
+			}
 			facts = append(facts, loaded...)
 		}
 	}
 	return facts, failures, nil
 }
 
-func loadExternalEnvFacts(env []string) ([]ResolvedFact, error) {
+func loadExternalEnvFacts(env []string, recordSource bool) ([]ResolvedFact, error) {
 	values := make(map[string]string)
 	nativeNames := make(map[string]bool)
 	for _, entry := range env {
@@ -243,7 +257,14 @@ func loadExternalEnvFacts(env []string) ([]ResolvedFact, error) {
 
 	facts := make([]ResolvedFact, 0, len(keys))
 	for _, key := range keys {
-		facts = append(facts, ResolvedFact{Name: key, Value: values[key], Type: "external"})
+		fact := ResolvedFact{Name: key, Value: values[key], Type: "external"}
+		if recordSource {
+			fact.source = "env:FACTER_"
+			if nativeNames[key] {
+				fact.source = "env:FACTS_"
+			}
+		}
+		facts = append(facts, fact)
 	}
 	return facts, nil
 }
@@ -330,6 +351,23 @@ func environmentFactName(name string) (factName string, native, ok bool) {
 	return "", false, false
 }
 
+// HasExternalEnvFact reports whether an environment entry can supply the fact.
+func HasExternalEnvFact(environ []string, fact string) bool {
+	if strings.EqualFold(fact, reservedDisableControlName) {
+		return false
+	}
+	for _, entry := range environ {
+		name, _, assigned := strings.Cut(entry, "=")
+		if !assigned || name == externalFactResolutionEnv {
+			continue
+		}
+		if candidate, _, ok := environmentFactName(name); ok && strings.EqualFold(candidate, fact) {
+			return true
+		}
+	}
+	return false
+}
+
 func isRubyWord(s string) bool {
 	if s == "" {
 		return false
@@ -381,48 +419,82 @@ func ExternalFactGroups(dirs []string) ([]FactGroup, error) {
 }
 
 func (l externalFactLoader) loadExternalFactFile(path string, mode os.FileMode) ([]ResolvedFact, error) {
+	load := l.externalFileLoader(path, mode)
+	if load == nil {
+		return nil, nil
+	}
+	cachePath, ttl := l.cache.externalSourcePath(path, l.blocked)
+	var facts []ResolvedFact
+	var cached bool
+	if cachePath != "" {
+		facts, cached = readExternalSource(cachePath, ttl)
+	}
+	var err error
+	if !cached {
+		facts, err = load(path)
+		if cachePath != "" && l.cacheWrites != nil && facts != nil && err == nil && l.s.Context().Err() == nil {
+			*l.cacheWrites = append(*l.cacheWrites, externalCacheWrite{
+				path:  cachePath,
+				facts: cloneFacts(FilterDisabledFacts(facts, l.blocked)),
+			})
+		}
+	}
+	if l.cache != nil {
+		if _, configured := l.cache.ttls[filepath.Base(path)]; configured {
+			for i := range facts {
+				facts[i].filenameTTL = true
+			}
+		}
+	}
+	return facts, err
+}
+
+func (l externalFactLoader) externalFileLoader(path string, mode os.FileMode) func(string) ([]ResolvedFact, error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".txt":
 		if !mode.IsRegular() {
-			return nil, nil
+			return nil
 		}
-		return l.loadExternalTxtFacts(path)
+		return l.loadExternalTxtFacts
 	case ".json":
 		if !mode.IsRegular() {
-			return nil, nil
+			return nil
 		}
-		return l.loadExternalJSONFacts(path)
+		return l.loadExternalJSONFacts
 	case ".yaml", ".yml":
 		if !mode.IsRegular() {
-			return nil, nil
+			return nil
 		}
-		return l.loadExternalYAMLFacts(path)
+		return l.loadExternalYAMLFacts
 	case ".rb":
 		l.s.warn(fmt.Sprintf("Ruby fact files are not supported by the Go port; skipping %s. Rewrite it as an executable external fact (see docs/CUSTOM_FACT_MIGRATION.md).", path))
-		return nil, nil
+		return nil
 	case ".ps1":
 		if l.host.goos() == "windows" {
-			return l.loadExternalPowerShellFacts(path)
+			if !l.host.externalFactResolutionRunning() {
+				return l.loadExternalPowerShellFacts
+			}
+			return nil
 		}
 		if mode.IsRegular() && mode&0o111 != 0 && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts(path)
+			return l.loadExternalExecutableFacts
 		}
-		return nil, nil
+		return nil
 	default:
 		if l.host.goos() != "windows" && windowsExecutableExternalFactExt(ext) {
-			return nil, nil
+			return nil
 		}
 		if l.host.goos() == "windows" && windowsExecutableExternalFactExt(ext) && mode.IsRegular() && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts(path)
+			return l.loadExternalExecutableFacts
 		}
 		if mode.IsRegular() && mode&0o111 != 0 && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts(path)
+			return l.loadExternalExecutableFacts
 		}
 		if mode.IsRegular() {
 			reportEmptyStructuredExternalFact(l.s, path)
 		}
-		return nil, nil
+		return nil
 	}
 }
 
@@ -553,7 +625,7 @@ func (l externalFactLoader) loadExternalCommandFacts(name, warningName string, a
 		l.s.warn(fmt.Sprintf("Command %s completed with the following stderr message: %s", warningName, message))
 	}
 	if len(out) == 0 {
-		return nil, nil
+		return []ResolvedFact{}, nil
 	}
 
 	var values map[string]any
@@ -577,6 +649,7 @@ func runExternalFactCommand(ctx context.Context, name string, args ...string) ([
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cmdName, args...)
+	cmd.WaitDelay = commandPipeGrace
 	cmd.Env = append(os.Environ(), externalFactResolutionEnv+"=1")
 	var stdout, stderr limitedBuffer
 	stdout.limit = externalFactMaxBytes
@@ -619,7 +692,7 @@ func (l externalFactLoader) loadExternalJSONFacts(path string) ([]ResolvedFact, 
 	}
 	if len(values) == 0 {
 		reportEmptyStructuredExternalFact(l.s, path)
-		return nil, nil
+		return []ResolvedFact{}, nil
 	}
 	return externalFactsFromMap(values)
 }
@@ -650,7 +723,7 @@ func (l externalFactLoader) loadExternalYAMLFacts(path string) ([]ResolvedFact, 
 	}
 	if len(values) == 0 {
 		reportEmptyStructuredExternalFact(l.s, path)
-		return nil, nil
+		return []ResolvedFact{}, nil
 	}
 	return externalYAMLFactsFromMap(values)
 }
@@ -776,10 +849,20 @@ func parseExecutableYAMLTime(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func normalizeYAMLSymbolMap(values map[string]any) map[string]any {
-	normalized := make(map[string]any, len(values))
+func normalizeYAMLSymbolMap[K comparable](values map[K]any) map[K]any {
+	normalized := make(map[K]any, len(values))
 	for key, value := range values {
-		normalized[trimYAMLSymbol(key)] = normalizeYAMLSymbolValue(value)
+		if name, ok := any(key).(string); ok {
+			canonical := trimYAMLSymbol(name)
+			if canonical != name {
+				// A string key implies K can also hold its normalized spelling.
+				key = any(canonical).(K)
+				if _, literal := values[key]; literal && trimYAMLSymbol(canonical) == canonical {
+					continue
+				}
+			}
+		}
+		normalized[key] = normalizeYAMLSymbolValue(value)
 	}
 	return normalized
 }
@@ -794,6 +877,8 @@ func normalizeYAMLSymbolValue(value any) any {
 		}
 		return v
 	case map[string]any:
+		return normalizeYAMLSymbolMap(v)
+	case map[any]any:
 		return normalizeYAMLSymbolMap(v)
 	default:
 		return value
@@ -852,6 +937,9 @@ func normalizeStructuredValue(value any) (any, error) {
 				return i, nil
 			}
 			return int(i), nil
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n, nil
 		}
 		if f, err := v.Float64(); err == nil {
 			return f, nil

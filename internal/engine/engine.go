@@ -35,6 +35,8 @@ type EngineConfig struct {
 	// UseCache opts into the persistent fact cache with facter.conf TTL
 	// semantics.
 	UseCache bool
+	// CacheNamespace scopes named caching of library-supplied facts.
+	CacheNamespace string
 	// SystemDefaults selects full CLI-equivalent system-following behavior:
 	// the default config file (facts.conf first, facter.conf second),
 	// default external fact directories (facts-native locations first), and
@@ -176,12 +178,46 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	plan, planFailures := e.planDiscovery(s, queries)
 	failures = append(failures, planFailures...)
 	diagnoseAmbientDisabledQueries(s.logger, plan.queries, plan.ambientDisabled)
+	var cache *FactCache
+	var pendingExternal []externalCacheWrite
+	if plan.useCache && len(plan.cacheTTLs) != 0 && ctx.Err() == nil {
+		cache = NewFactCache(plan.cachePath, plan.cacheTTLs, plan.cacheGroups, s.logger)
+	}
 
 	finish := func() (*Snapshot, error) {
+		facts = FilterDisabledFacts(facts, plan.disabledFacts)
+		if cache != nil && ctx.Err() == nil {
+			if err := cache.applyNamedCache(ctx, facts, e.cfg.CacheNamespace, e.cfg.CLICompat, plan.disabledFacts); err != nil {
+				failures = append(failures, err)
+			}
+			facts = FilterDisabledFacts(facts, plan.disabledFacts)
+			for _, write := range pendingExternal {
+				if ctx.Err() != nil {
+					break
+				}
+				if err := cache.writeExternalSource(write); err != nil {
+					failures = append(failures, err)
+				}
+			}
+		}
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 		}
-		return newSnapshot(facts, s.logger), errors.Join(failures...)
+		var dottedSelection []ResolvedFact
+		if len(plan.queries) > 0 {
+			if plan.includeTypedDotted {
+				projection := NewProjection(facts, true)
+				projection.disabled = plan.disabledFacts
+				dottedSelection = projection.selectFacts(plan.queries)
+			}
+			projection := NewProjection(facts, false)
+			projection.disabled = plan.disabledFacts
+			facts = projection.selectFacts(plan.queries)
+		}
+		snapshot := newSnapshot(facts, s.logger)
+		snapshot.projection.disabled = plan.disabledFacts
+		snapshot.dottedSelection = cloneFacts(dottedSelection)
+		return snapshot, errors.Join(failures...)
 	}
 
 	var externalFacts []ResolvedFact
@@ -190,11 +226,13 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			e.warnOnce("Recursion detected while resolving external facts; executable external facts will be skipped")
 		}
 		loader := externalFactLoader{
-			s:          s,
-			dirs:       plan.externalDirs,
-			blocked:    plan.disabledFacts,
-			mode:       plan.loaderMode,
-			includeEnv: plan.includeEnv,
+			s:           s,
+			dirs:        plan.externalDirs,
+			blocked:     plan.disabledFacts,
+			mode:        plan.loaderMode,
+			includeEnv:  plan.includeEnv,
+			cache:       cache,
+			cacheWrites: &pendingExternal,
 		}
 		loaded, err := loader.load()
 		if err != nil && plan.loaderMode == externalFactLoaderCLI {
@@ -214,9 +252,33 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	}
 
 	var registeredFacts []ResolvedFact
+	var registeredCounts map[string]int
+	var namedPolicy []string
+	if cache != nil {
+		namedPolicy = cacheDisablePolicy(plan.disabledFacts)
+	}
+	if cache != nil && e.cfg.CacheNamespace != "" {
+		registeredCounts = make(map[string]int, len(e.cfg.Facts))
+		for _, fact := range e.cfg.Facts {
+			registeredCounts[fact.Name]++
+		}
+	}
 	for _, fact := range e.cfg.Facts {
 		if ctx.Err() != nil {
 			break
+		}
+		if factDisabled(fact.Name, plan.disabledFacts) {
+			continue
+		}
+		resolvedFact := ResolvedFact{Name: fact.Name, Type: "custom"}
+		if fact.Resolve != nil && registeredCounts[fact.Name] == 1 && len(failures) == 0 &&
+			!hasOverlappingFact(fact.Name, externalFacts, plan.disabledFacts) {
+			member := cache.namedMember(resolvedFact, e.cfg.CacheNamespace, e.cfg.CLICompat, namedPolicy)
+			if value, ok := member.read(); ok && value != nil {
+				resolvedFact.Value, resolvedFact.cacheHit = value, true
+				registeredFacts = append(registeredFacts, resolvedFact)
+				continue
+			}
 		}
 		var value any
 		if fact.Resolve != nil {
@@ -229,37 +291,39 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			if CustomValueContainsNullByte(value) {
 				s.warn("custom fact value contains a null byte reference")
 				value = nil
+				resolvedFact.rejected = true
 			}
 		}
-		registeredFacts = append(registeredFacts, ResolvedFact{Name: fact.Name, Value: value, Type: "custom"})
+		resolvedFact.Value = value
+		registeredFacts = append(registeredFacts, resolvedFact)
 	}
 	if ctx.Err() != nil {
 		facts = append(registeredFacts, externalFacts...)
 		return finish()
 	}
 
-	facts = CoreFacts(s, plan.disabledFacts)
+	var cachedCore func(string) (any, bool)
+	if cache != nil && len(failures) == 0 {
+		cachedCore = func(name string) (any, bool) {
+			if hasOverlappingFact(name, externalFacts, plan.disabledFacts) ||
+				hasOverlappingFact(name, registeredFacts, plan.disabledFacts) {
+				return nil, false
+			}
+			return cache.namedMember(ResolvedFact{Name: name}, e.cfg.CacheNamespace, e.cfg.CLICompat, namedPolicy).read()
+		}
+	}
+	facts = buildPlannedCoreFacts(s, plan.disabledFacts, coreQueryRoots(plan.queries), cachedCore)
 	facts = append(facts, registeredFacts...)
 	facts = append(facts, externalFacts...)
-	facts = FilterDisabledFacts(facts, plan.disabledFacts)
-
-	if len(plan.queries) > 0 {
-		facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-	}
-
-	if plan.useCache && ctx.Err() == nil {
-		cache := NewFactCache(plan.cachePath, plan.cacheTTLs, plan.cacheGroups, s.logger)
-		cacheFacts := FilterDisabledFacts(facts, plan.disabledFacts)
-		remaining, cached := cache.ResolveFacts(cacheFacts)
-		cached = FilterDisabledFacts(cached, plan.disabledFacts)
-		if err := cache.CacheFacts(remaining); err != nil {
-			failures = append(failures, err)
-		}
-		facts = append(remaining, cached...)
-		if len(plan.queries) > 0 {
-			facts = NewProjection(facts, plan.includeTypedDotted).selectFacts(plan.queries)
-		}
-	}
-
 	return finish()
+}
+
+func hasOverlappingFact(name string, facts []ResolvedFact, disabled map[string]bool) bool {
+	for _, fact := range facts {
+		if (factHierarchyCovers(fact.Name, name) || factHierarchyCovers(name, fact.Name)) &&
+			hasResolvedValue(fact) && !factDisabled(fact.Name, disabled) {
+			return true
+		}
+	}
+	return false
 }

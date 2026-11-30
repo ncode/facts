@@ -374,7 +374,7 @@ func TestBytesToHumanReadable(t *testing.T) {
 }
 
 func TestParseFreeBSDMemory_returnsRubyCompatibleSystemAndSwapFacts(t *testing.T) {
-	sysctlValues := map[string]int{
+	sysctlValues := map[string]int64{
 		"vm.stats.vm.v_page_size":    4096,
 		"vm.stats.vm.v_page_count":   4_161_024,
 		"vm.stats.vm.v_active_count": 2_335_139,
@@ -696,7 +696,7 @@ func TestFreeBSDMemoryValueReturnsOnlyIntegerFields(t *testing.T) {
 func TestFreeBSDMemoryParsersRejectInvalidInputs(t *testing.T) {
 	t.Parallel()
 
-	if got := parseFreeBSDSystemMemory(map[string]int{"vm.stats.vm.v_page_size": 4096}); got != nil {
+	if got := parseFreeBSDSystemMemory(map[string]int64{"vm.stats.vm.v_page_size": 4096}); got != nil {
 		t.Fatalf("parseFreeBSDSystemMemory(missing page count) = %#v, want nil", got)
 	}
 	if got := parseFreeBSDSwapMemory(""); got != nil {
@@ -735,7 +735,7 @@ func TestParseFreeBSDSwapMemoryAggregatesPlainAndEncryptedDevices(t *testing.T) 
 }
 
 func TestParseBSDMemory_returnsSystemAndSwapFacts(t *testing.T) {
-	sysctlValues := map[string]int{
+	sysctlValues := map[string]int64{
 		"hw.physmem":            1_049_231_360,
 		"vmstat.bytes_per_page": 4096,
 		"vmstat.pages_active":   19_007,
@@ -767,7 +767,7 @@ func TestParseBSDMemory_returnsSystemAndSwapFacts(t *testing.T) {
 }
 
 func TestParseDragonFlyMemory_returnsSystemAndSwapFacts(t *testing.T) {
-	got := parseDragonFlyMemory(map[string]int{
+	got := parseDragonFlyMemory(map[string]int64{
 		"hw.physmem":            2_110_259_200,
 		"vmstat.bytes_per_page": 4096,
 		"vmstat.pages_active":   45_537,
@@ -837,7 +837,7 @@ garbage
 `
 
 	got := parseBSDVMStatCounters(input)
-	want := map[string]int{
+	want := map[string]int64{
 		"vmstat.bytes_per_page": 4096,
 		"vmstat.pages_active":   7715,
 		"vmstat.pages_wired":    2,
@@ -848,7 +848,7 @@ garbage
 }
 
 func TestParseBSDMemory_omitsSwapWhenNoneConfigured(t *testing.T) {
-	got := parseBSDMemory(map[string]int{
+	got := parseBSDMemory(map[string]int64{
 		"hw.physmem":            1024,
 		"vmstat.bytes_per_page": 1,
 		"vmstat.pages_active":   256,
@@ -862,7 +862,7 @@ func TestParseBSDMemory_omitsSwapWhenNoneConfigured(t *testing.T) {
 func TestBSDMemoryParsersRejectInvalidInputs(t *testing.T) {
 	t.Parallel()
 
-	invalidSystems := []map[string]int{
+	invalidSystems := []map[string]int64{
 		{"hw.physmem": 1024, "vmstat.pages_active": 1, "vmstat.pages_wired": 1},
 		{"hw.physmem": 1024, "vmstat.bytes_per_page": 0, "vmstat.pages_active": 1, "vmstat.pages_wired": 1},
 		{"hw.physmem": 1024, "vmstat.bytes_per_page": 1, "vmstat.pages_active": -1, "vmstat.pages_wired": 1},

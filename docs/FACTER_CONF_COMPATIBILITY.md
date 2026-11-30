@@ -39,6 +39,16 @@ names win when both are present; semantics are identical for both tiers.
   `<ProgramData>/PuppetLabs/facts/cache/cached_facts`). There is no compat
   read of the old facter-named path — caches regenerate.
 
+  A filename TTL controls freshness for all facts from that file. A zero
+  filename TTL disables persistence for that source. Each named cache member
+  expires independently. The longest matching fact prefix wins. At equal
+  specificity a direct TTL wins over a group TTL, and remaining ties use
+  ascending group-name order. Upgrades rebuild named entries written before
+  the type-preserving encoding and filename entries from the older numeric
+  encoding. Go applications enable named caching for registered and external
+  facts with `WithCache()` and `WithCacheNamespace(id)`. A fresh entry can skip
+  a registered resolver once its source is established as the winner.
+
 ## The pinned facter.conf parsing subset
 
 Ruby Facter parses `facter.conf` with the Ruby `hocon` gem (`Hocon.load`).
@@ -81,15 +91,25 @@ Everything Ruby Facter documents for facter.conf:
 - `facts`: `blocklist` (fact and group names, quoted or bare, dotted names
   allowed), `ttls` (array of single-entry objects; values are Ruby TTL
   strings such as `30 days`, `1 hour`, `30 minutes`, or bare numbers).
+  TTL units are case-insensitive. The Go library reports unsupported units
+  through its configured logger.
   A `legacy` blocklist entry is inert: with legacy facts removed (ADR-0007)
   there is nothing for it to block — the config loads without error or
   warning and discovery output is unchanged.
+- `facts` also accepts the native `disable` key. Its presence takes precedence
+  over `blocklist`, including when the disable list is empty.
 - `fact-groups`: custom group name to fact array (or single scalar fact);
-  quoted group names may contain spaces.
+  quoted group names may contain spaces. Disable controls match group names
+  and their member fact names case-insensitively.
 - Key/value separators `:` and `=`; trailing commas; `#` and `//` comments
   (including inline); repeated keys across sections are collected in
   document order (e.g. `external-dir` in both `global` and `cli`).
 - CLI flags always override config-file options.
+
+The compatibility subset accepts `external-dir`, `no-external-facts`,
+`force-dot-resolution`, and `sequential` in `cli`, as well as `blocklist`
+and `disable`. Settings are read only as direct keys in supported sections.
+Quoted text preserves its contents, including brackets in directory names.
 
 Leniencies beyond Ruby (accepted by the Go parser, kept for
 backward-compatibility with the port's earlier releases):

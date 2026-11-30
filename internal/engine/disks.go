@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"encoding/xml"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -336,6 +338,14 @@ func parseLinuxLSBLKPropertyLine(line string) map[string]string {
 			for i < len(line) {
 				switch line[i] {
 				case '\\':
+					if i+3 < len(line) && line[i+1] == 'x' {
+						decoded, err := strconv.ParseUint(line[i+2:i+4], 16, 8)
+						if err == nil {
+							builder.WriteByte(byte(decoded))
+							i += 4
+							continue
+						}
+					}
 					if i+1 < len(line) {
 						i++
 						builder.WriteByte(line[i])
@@ -439,11 +449,11 @@ func freeBSDGeomProviders(input, className string) []freeBSDGeomProvider {
 }
 
 func addFreeBSDGeomSize(values map[string]any, mediaSize string) {
-	sizeBytes, err := strconv.Atoi(strings.TrimSpace(mediaSize))
+	sizeBytes, err := strconv.ParseInt(strings.TrimSpace(mediaSize), 10, 64)
 	if err != nil {
 		return
 	}
-	values["size_bytes"] = sizeBytes
+	values["size_bytes"] = integerFact(sizeBytes)
 	values["size"] = bytesToHumanReadable(sizeBytes)
 }
 
@@ -629,14 +639,14 @@ func parseBSDDisklabelDisk(input string) map[string]any {
 	if sectorSize <= 0 || totalSectors <= 0 {
 		return nil
 	}
-	sizeBytes := totalSectors * sectorSize
+	sizeBytes := byteCount(totalSectors, sectorSize)
 	return map[string]any{
 		"size":       bytesToHumanReadable(sizeBytes),
-		"size_bytes": sizeBytes,
+		"size_bytes": integerFact(sizeBytes),
 	}
 }
 
-func parseBSDDisklabelSectorSize(input string) int {
+func parseBSDDisklabelSectorSize(input string) int64 {
 	sectorSize := parseBSDDisklabelInt(input, "bytes/sector:")
 	if sectorSize <= 0 {
 		return 512
@@ -644,7 +654,7 @@ func parseBSDDisklabelSectorSize(input string) int {
 	return sectorSize
 }
 
-func parseBSDDisklabelInt(input, key string) int {
+func parseBSDDisklabelInt(input, key string) int64 {
 	for line := range strings.Lines(input) {
 		line = strings.TrimSpace(line)
 		value, ok := strings.CutPrefix(line, key)
@@ -655,7 +665,7 @@ func parseBSDDisklabelInt(input, key string) int {
 		if len(fields) == 0 {
 			return 0
 		}
-		number, err := strconv.Atoi(fields[0])
+		number, err := strconv.ParseInt(fields[0], 10, 64)
 		if err != nil {
 			return 0
 		}
@@ -749,7 +759,7 @@ func parseDragonFlyDisklabelPartitions(device, input string) map[string]any {
 		if len(label) != 1 || label == "c" {
 			continue
 		}
-		sizeBlocks, err := strconv.Atoi(fields[1])
+		sizeBlocks, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil || sizeBlocks <= 0 {
 			continue
 		}
@@ -757,11 +767,11 @@ func parseDragonFlyDisklabelPartitions(device, input string) map[string]any {
 		if filesystem == "" || filesystem == "unused" {
 			continue
 		}
-		sizeBytes := sizeBlocks * blockSize
+		sizeBytes := byteCount(sizeBlocks, blockSize)
 		partitions["/dev/"+device+label] = map[string]any{
 			"filesystem": filesystem,
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {
@@ -875,7 +885,7 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 		if len(label) != 1 || label == "c" {
 			continue
 		}
-		sizeSectors, err := strconv.Atoi(fields[1])
+		sizeSectors, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil || sizeSectors <= 0 {
 			continue
 		}
@@ -883,11 +893,11 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 		if filesystem == "" || filesystem == "unused" {
 			continue
 		}
-		sizeBytes := sizeSectors * sectorSize
+		sizeBytes := byteCount(sizeSectors, sectorSize)
 		partitions["/dev/"+device+label] = map[string]any{
 			"filesystem": filesystem,
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {
@@ -896,7 +906,7 @@ func parseBSDDisklabelPartitions(device, input string) map[string]any {
 	return partitions
 }
 
-func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
+func parseNetBSDDkctlWedges(input string, sectorSize int64) map[string]any {
 	if sectorSize <= 0 {
 		sectorSize = 512
 	}
@@ -911,11 +921,11 @@ func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
 			continue
 		}
 		fields := strings.Fields(rest)
-		var blocks int
+		var blocks int64
 		filesystem := ""
 		for i := 0; i < len(fields); i++ {
 			if i+1 < len(fields) && fields[i+1] == "blocks" {
-				if value, err := strconv.Atoi(strings.Trim(fields[i], ",")); err == nil {
+				if value, err := strconv.ParseInt(strings.Trim(fields[i], ","), 10, 64); err == nil {
 					blocks = value
 				}
 			}
@@ -926,12 +936,12 @@ func parseNetBSDDkctlWedges(input string, sectorSize int) map[string]any {
 		if blocks <= 0 || filesystem == "" {
 			continue
 		}
-		sizeBytes := blocks * sectorSize
+		sizeBytes := byteCount(blocks, sectorSize)
 		partitions["/dev/"+name] = map[string]any{
 			"filesystem": filesystem,
 			"partlabel":  strings.TrimSpace(label),
 			"size":       bytesToHumanReadable(sizeBytes),
-			"size_bytes": sizeBytes,
+			"size_bytes": integerFact(sizeBytes),
 		}
 	}
 	if len(partitions) == 0 {
@@ -1042,9 +1052,9 @@ type mountEntry struct {
 }
 
 type mountStat struct {
-	SizeBytes      int
-	AvailableBytes int
-	UsedBytes      int
+	SizeBytes      int64
+	AvailableBytes int64
+	UsedBytes      int64
 }
 
 func rootMountpoint(s *Session) map[string]any {
@@ -1066,10 +1076,22 @@ func rootMountpoint(s *Session) map[string]any {
 	if len(entries) == 0 {
 		entries = []mountEntry{{Path: "/"}}
 	}
-	if goos == "darwin" {
-		return darwinMountpointsFact(entries, s.statMountpoint)
+	ctx, cancel := context.WithTimeout(s.Context(), mountCollectionTimeout)
+	defer cancel()
+	if host, ok := s.host.(interface{ cachedMountpointStats() map[string]mountStat }); ok {
+		cached, completed := s.mountProbes.probe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
+			return mountProbeResult{bulk: host.cachedMountpointStats()}
+		})
+		return mountpointsFact(entries, func(path string) (mountStat, bool) {
+			if stats, ok := cached.bulk[path]; completed && ok {
+				return stats, true
+			}
+			return s.statMountpointContext(ctx, path)
+		})
 	}
-	return mountpointsFact(entries, s.statMountpoint)
+	return mountpointsFact(entries, func(path string) (mountStat, bool) {
+		return s.statMountpointContext(ctx, path)
+	})
 }
 
 func currentOpenBSDMountpoints(s *Session) map[string]any {
@@ -1420,24 +1442,6 @@ func parseIllumosMountEntries(input string) []mountEntry {
 	return entries
 }
 
-func darwinMountpointsFact(entries []mountEntry, stat func(string) (mountStat, bool)) map[string]any {
-	missingStats := make(map[string]bool)
-	mountpoints := mountpointsFactWithSkip(entries, func(path string) (mountStat, bool) {
-		stats, ok := stat(path)
-		if !ok {
-			missingStats[path] = true
-			return mountStat{}, true
-		}
-		return stats, true
-	}, skipMountEntry)
-	for path := range missingStats {
-		if mountpoint, ok := mountpoints[path].(map[string]any); ok {
-			mountpoint["capacity"] = "100%"
-		}
-	}
-	return mountpoints
-}
-
 func parseOpenBSDMountEntries(input string) []mountEntry {
 	entries := make([]mountEntry, 0, strings.Count(input, "\n"))
 	for line := range strings.SplitSeq(input, "\n") {
@@ -1465,26 +1469,40 @@ func parseDFP512Stats(input string) map[string]mountStat {
 			continue
 		}
 
-		sizeBlocks, err := strconv.Atoi(fields[1])
+		sizeBytes, err := parseDFP512Bytes(fields[1])
 		if err != nil {
 			continue
 		}
-		usedBlocks, err := strconv.Atoi(fields[2])
+		usedBytes, err := parseDFP512Bytes(fields[2])
 		if err != nil {
 			continue
 		}
-		availableBlocks, err := strconv.Atoi(fields[3])
+		availableBytes, err := parseDFP512Bytes(fields[3])
 		if err != nil {
 			continue
 		}
 		path := fields[len(fields)-1]
 		stats[path] = mountStat{
-			SizeBytes:      sizeBlocks * 512,
-			AvailableBytes: availableBlocks * 512,
-			UsedBytes:      usedBlocks * 512,
+			SizeBytes:      sizeBytes,
+			AvailableBytes: availableBytes,
+			UsedBytes:      usedBytes,
 		}
 	}
 	return stats
+}
+
+func parseDFP512Bytes(field string) (int64, error) {
+	blocks, err := strconv.ParseInt(field, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if blocks < math.MinInt64/512 {
+		return math.MinInt64, nil
+	}
+	if blocks < 0 {
+		return blocks * 512, nil
+	}
+	return statfsBlockBytes(uint64(blocks), 512), nil
 }
 
 func normalizeDarwinMountOption(option string) string {
@@ -1512,25 +1530,21 @@ func unescapeMountField(value string) string {
 }
 
 func mountpointsFact(entries []mountEntry, stat func(string) (mountStat, bool)) map[string]any {
-	return mountpointsFactWithSkip(entries, stat, skipMountEntry)
-}
-
-func mountpointsFactWithSkip(entries []mountEntry, stat func(string) (mountStat, bool), skip func(mountEntry) bool) map[string]any {
 	mountpoints := make(map[string]any, len(entries))
 	for _, entry := range entries {
-		if skip(entry) {
+		if skipMountEntry(entry) {
 			continue
 		}
 		stats, ok := stat(entry.Path)
 		mountpoint := make(map[string]any, 10)
 		if ok {
 			mountpoint["available"] = bytesToHumanReadable(stats.AvailableBytes)
-			mountpoint["available_bytes"] = stats.AvailableBytes
+			mountpoint["available_bytes"] = integerFact(stats.AvailableBytes)
 			mountpoint["capacity"] = filesystemCapacity(stats.UsedBytes, stats.AvailableBytes)
 			mountpoint["size"] = bytesToHumanReadable(stats.SizeBytes)
-			mountpoint["size_bytes"] = stats.SizeBytes
+			mountpoint["size_bytes"] = integerFact(stats.SizeBytes)
 			mountpoint["used"] = bytesToHumanReadable(stats.UsedBytes)
-			mountpoint["used_bytes"] = stats.UsedBytes
+			mountpoint["used_bytes"] = integerFact(stats.UsedBytes)
 		}
 		if entry.Device != "" {
 			mountpoint["device"] = entry.Device
@@ -1555,7 +1569,10 @@ func mountpointsFactWithSkip(entries []mountEntry, stat func(string) (mountStat,
 }
 
 func skipMountEntry(entry mountEntry) bool {
-	return (strings.HasPrefix(entry.Path, "/proc") || strings.HasPrefix(entry.Path, "/sys")) && entry.Filesystem != "tmpfs" || entry.Filesystem == "autofs"
+	path := entry.Path
+	special := path == "/proc" || strings.HasPrefix(path, "/proc/") ||
+		path == "/sys" || strings.HasPrefix(path, "/sys/")
+	return special && entry.Filesystem != "tmpfs" || entry.Filesystem == "autofs"
 }
 
 func currentZFSFacts(goos string, run commandRunner) []ResolvedFact {
@@ -1665,6 +1682,9 @@ func disksCoreFacts(s *Session) []ResolvedFact {
 		mountEntries = currentMountEntries(s)
 	}
 	mountpoints := rootMountpoint(s)
+	if s.Context().Err() != nil {
+		return append(mountpointsFacts(mountpoints), disksFacts(disks)...)
+	}
 	var facts []ResolvedFact
 	facts = append(facts, mountpointsFacts(mountpoints)...)
 	facts = append(facts, currentZFSFacts(goos, s.commandOutput)...)

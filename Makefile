@@ -6,7 +6,7 @@ COUNT ?= 5
 
 LIMACTL ?= limactl
 LIMA_INSTANCE_PREFIX ?= facts
-LIMA_GO_VERSION ?= 1.26.5
+LIMA_GO_VERSION ?= $(shell awk '$$1 == "go" {print $$2; exit}' go.mod)
 LIMA_GO_SERIES ?= 1.26
 LIMA_GOARCH ?= arm64
 LIMA_CPUS ?= 6
@@ -88,32 +88,52 @@ build:
 docs:
 	$(GO) run ./tools/supportedfacts
 
+dist clean: export release_dir = $(DIST_DIR)
+dist clean: export release_version = $(VERSION)
+
+# Only the process that creates the lock may release it. After a hard kill,
+# verify the writer has stopped before manually removing the empty directory.
+lock_release_dir = lock="$$release_dir/.facts-release.lock"; \
+	mkdir -- "$$lock" || { echo "Cannot lock release output directory" >&2; exit 1; }; \
+	trap 'rmdir -- "$$lock"' 0; trap 'exit 1' HUP INT TERM
+
 # dist builds checksummed release archives facts-$(VERSION)-<os>-<arch> for
 # every supported os/arch pair. The version is embedded in the binary
 # (internal/engine.Version) and reported by `facts --version`.
 dist:
 	@set -e; \
-	mkdir -p $(DIST_DIR); \
-	for target in $(DIST_TARGETS); do \
+	test -n "$(strip $(DIST_TARGETS))" || { echo "DIST_TARGETS is empty" >&2; exit 1; }; \
+	mkdir -p -- "$$release_dir"; \
+	$(lock_release_dir); \
+	rm -f "$$release_dir/SHA256SUMS"; \
+	set --; \
+	for target in $(sort $(DIST_TARGETS)); do \
 		goos=$${target%/*}; goarch=$${target#*/}; \
-		name="facts-$(VERSION)-$$goos-$$goarch"; \
+		name="facts-$$release_version-$$goos-$$goarch"; \
 		bin=facts; \
 		if [ "$$goos" = windows ]; then bin=facts.exe; fi; \
-		staging="$(DIST_DIR)/$$name"; \
+		staging="$$release_dir/$$name"; \
 		rm -rf "$$staging"; \
 		mkdir -p "$$staging"; \
 		echo "building $$name"; \
 		CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o "$$staging/$$bin" ./cmd/facts; \
 		if [ "$$goos" = windows ]; then \
-			rm -f "$(DIST_DIR)/$$name.zip"; \
-			(cd $(DIST_DIR) && zip -q -r "$$name.zip" "$$name"); \
+			archive="$$name.zip"; \
+			rm -f "$$release_dir/$$archive"; \
+			(cd "$$release_dir" && zip -q -r "$$archive" "$$name"); \
 		else \
-			tar -czf "$(DIST_DIR)/$$name.tar.gz" -C $(DIST_DIR) "$$name"; \
+			archive="$$name.tar.gz"; \
+			tar -czf "$$release_dir/$$archive" -C "$$release_dir" "$$name"; \
 		fi; \
+		set -- "$$@" "$$archive"; \
 		rm -rf "$$staging"; \
 	done; \
-	(cd $(DIST_DIR) && rm -f SHA256SUMS && $(SHA256) facts-$(VERSION)-*.tar.gz facts-$(VERSION)-*.zip > SHA256SUMS); \
-	cat $(DIST_DIR)/SHA256SUMS
+	(cd "$$release_dir"; \
+		manifest=$$(mktemp .SHA256SUMS.XXXXXXXX); \
+		trap 'rm -f "$$manifest"' 0; \
+		$(SHA256) "$$@" > "$$manifest"; \
+		mv "$$manifest" SHA256SUMS); \
+	cat "$$release_dir/SHA256SUMS"
 
 # install builds the host binary and installs it under PREFIX (default
 # /usr/local), honoring DESTDIR for staged installs.
@@ -122,8 +142,13 @@ install: build
 	install -m 0755 facts "$(DESTDIR)$(PREFIX)/bin/facts"
 
 clean:
+	@set -e; \
+	test -n "$$release_dir"; \
+	if [ -d "$$release_dir" ]; then \
+		$(lock_release_dir); \
+		rm -rf -- "$$release_dir/facts-$$release_version-"* "$$release_dir/SHA256SUMS"; \
+	fi; \
 	rm -f facts
-	rm -rf $(DIST_DIR)/facts-$(VERSION)-* $(DIST_DIR)/SHA256SUMS
 
 lima-help:
 	@printf '%s\n' 'Lima targets:'
@@ -163,9 +188,12 @@ lima-dev-bootstrap: lima-dev-start
 		esac; \
 		go_ok=0; \
 		if command -v go >/dev/null 2>&1; then \
-			go_version="$$(go version)"; \
+			go_version="$$(go env GOVERSION)"; \
 			case "$$go_version" in \
-				*"go$(LIMA_GO_SERIES)."*) printf "%s\n" "$$go_version"; go_ok=1 ;; \
+				go$(LIMA_GO_SERIES).*) \
+					if printf "%s\n" "go$(LIMA_GO_VERSION)" "$$go_version" | sort -V -C; then \
+						printf "%s\n" "$$go_version"; go_ok=1; \
+					fi ;; \
 			esac; \
 		fi; \
 		if [ "$$go_ok" = 1 ]; then \

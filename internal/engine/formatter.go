@@ -3,10 +3,14 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // FormatOptions selects the presentation format for a Projection.
@@ -23,13 +27,9 @@ func BuildFormatter(opts FormatOptions) func(*Projection) (string, error) {
 	case opts.JSON:
 		return FormatJSON
 	case opts.YAML:
-		return func(projection *Projection) (string, error) {
-			return FormatYAML(projection), nil
-		}
+		return FormatYAML
 	case opts.HOCON:
-		return func(projection *Projection) (string, error) {
-			return FormatHOCON(projection), nil
-		}
+		return FormatHOCON
 	default:
 		return func(projection *Projection) (string, error) {
 			return FormatLegacyColored(projection, opts.Colorize), nil
@@ -45,6 +45,14 @@ func FormatJSON(projection *Projection) (string, error) {
 	}
 
 	out, err := json.MarshalIndent(value, "", "  ")
+	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type.Kind() == reflect.Map && unsupported.Type.Key().Kind() == reflect.Interface {
+		// Ordinary string-keyed inventories can be marshaled directly.
+		jsonReady, normalizeErr := JSONValue(value)
+		if normalizeErr != nil {
+			return "", fmt.Errorf("format json: %w", normalizeErr)
+		}
+		out, err = json.MarshalIndent(jsonReady, "", "  ")
+	}
 	if err != nil {
 		return "", fmt.Errorf("format json: %w", err)
 	}
@@ -52,35 +60,52 @@ func FormatJSON(projection *Projection) (string, error) {
 }
 
 // FormatYAML renders a Projection using Facter's YAML presentation contract.
-func FormatYAML(projection *Projection) string {
-	value := any(projection.MultiQueryValues())
+func FormatYAML(projection *Projection) (string, error) {
+	value := any(projection.textQueryValues())
 	if projection.Shape() == ShapeFullTree {
 		value = projection.FullTree()
 	}
-	out := strings.Join(yamlLines(value, 0), "\n")
-	if out == "" {
-		return ""
+	normalized, err := JSONValue(value)
+	if err != nil {
+		return "", fmt.Errorf("format yaml: %w", err)
 	}
-	return out + "\n"
+	out := strings.Join(yamlLines(normalized, 0), "\n")
+	if out == "" {
+		return "", nil
+	}
+	return out + "\n", nil
 }
 
 // FormatHOCON renders a Projection using Facter's HOCON presentation contract.
-func FormatHOCON(projection *Projection) string {
-	switch projection.Shape() {
+func FormatHOCON(projection *Projection) (string, error) {
+	shape := projection.Shape()
+	var value any
+	switch shape {
 	case ShapeEmpty:
-		return ""
+		return "", nil
 	case ShapeFullTree:
-		return strings.Join(hoconLines(projection.FullTree(), 0, false), "\n") + "\n"
+		value = projection.FullTree()
 	case ShapeSingleQuery:
-		return hoconScalar(projection.SingleQueryValue())
+		value = textQueryValue(projection.facts[0])
 	default:
-		values := projection.MultiQueryValues()
-		lines := make([]string, 0, len(values))
-		for _, key := range sortedKeys(values) {
-			lines = append(lines, strconv.Quote(key)+"="+hoconScalar(values[key]))
-		}
-		return strings.Join(lines, "\n") + "\n"
+		value = projection.textQueryValues()
 	}
+	normalized, err := JSONValue(value)
+	if err != nil {
+		return "", fmt.Errorf("format hocon: %w", err)
+	}
+	if shape == ShapeSingleQuery {
+		return hoconScalar(normalized), nil
+	}
+	values := normalized.(map[string]any)
+	if shape == ShapeFullTree {
+		return strings.Join(hoconLines(values, 0, false), "\n") + "\n", nil
+	}
+	lines := make([]string, 0, len(values))
+	for _, key := range sortedKeys(values) {
+		lines = append(lines, quoteOutputString(key)+"="+hoconScalar(values[key]))
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 // FormatLegacyColored renders legacy text and, when colorize is set, wraps each
@@ -119,12 +144,12 @@ func yamlLines(value any, depth int) []string {
 		lines := make([]string, 0, len(v))
 		for _, key := range sortedKeys(v) {
 			child := v[key]
-			if childMap, ok := child.(map[string]any); ok {
+			if childMap, ok := child.(map[string]any); ok && len(childMap) != 0 {
 				lines = append(lines, indent+yamlKey(key)+":")
 				lines = append(lines, yamlLines(childMap, depth+1)...)
 				continue
 			}
-			if childSlice, ok := child.([]any); ok {
+			if childSlice, ok := child.([]any); ok && len(childSlice) != 0 {
 				lines = append(lines, indent+yamlKey(key)+":")
 				lines = append(lines, yamlSequenceLines(childSlice, depth)...)
 				continue
@@ -188,7 +213,7 @@ func yamlKey(value string) string {
 }
 
 func hoconKey(value string) string {
-	if isPlainOutputKey(value, false) {
+	if value != "include" && isPlainOutputKey(value, false) {
 		return value
 	}
 	return quoteOutputString(value)
@@ -212,11 +237,11 @@ func isPlainOutputKey(value string, allowDot bool) bool {
 
 func isPlainYAMLKey(value string) bool {
 	switch strings.ToLower(value) {
-	case "true", "false", "null", "~", "yes", "no", "on", "off":
+	case "true", "false", "null", "~", "yes", "no", "on", "off", "y", "n", ".nan", ".inf", "-.inf", "-", "---", "...":
 		return false
 	}
 	_, err := strconv.ParseFloat(value, 64)
-	return err != nil
+	return err != nil && !yamlResolverRetypes(value)
 }
 
 func quoteOutputString(value string) string {
@@ -227,10 +252,12 @@ func quoteOutputString(value string) string {
 func hoconScalar(value any) string {
 	switch v := value.(type) {
 	case nil:
+		return "null"
+	case queryPlaceholder:
 		return ""
 	case string:
 		if !isPlainHOCONString(v) {
-			return strconv.Quote(v)
+			return quoteOutputString(v)
 		}
 		return v
 	case int:
@@ -263,7 +290,7 @@ func hoconArray(values []any) string {
 func hoconStringArray(values []string) string {
 	items := make([]string, 0, len(values))
 	for _, value := range values {
-		items = append(items, strconv.Quote(value))
+		items = append(items, quoteOutputString(value))
 	}
 	return "[" + strings.Join(items, ",") + "]"
 }
@@ -278,7 +305,7 @@ func hoconIntArray(values []int) string {
 
 func hoconArrayScalar(value any) string {
 	if s, ok := value.(string); ok {
-		return strconv.Quote(s)
+		return quoteOutputString(s)
 	}
 	return hoconScalar(value)
 }
@@ -286,6 +313,8 @@ func hoconArrayScalar(value any) string {
 func yamlScalar(value any) string {
 	switch v := value.(type) {
 	case nil:
+		return "null"
+	case queryPlaceholder:
 		return strconv.Quote("")
 	case string:
 		if v == "true" || v == "false" {
@@ -297,8 +326,15 @@ func yamlScalar(value any) string {
 		return strconv.Quote(v)
 	case int:
 		return strconv.Itoa(v)
+	case float32:
+		return yamlFloat(float64(v), 32)
 	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
+		return yamlFloat(v, 64)
+	case time.Time:
+		if v.Location() == time.UTC && v.Equal(v.Truncate(24*time.Hour)) {
+			return v.Format(time.DateOnly)
+		}
+		return v.Format(time.RFC3339Nano)
 	case bool:
 		return strconv.FormatBool(v)
 	case map[string]any:
@@ -326,9 +362,36 @@ func yamlScalar(value any) string {
 	}
 }
 
+func yamlFloat(value float64, bits int) string {
+	switch {
+	case math.IsNaN(value):
+		return ".nan"
+	case math.IsInf(value, 1):
+		return ".inf"
+	case math.IsInf(value, -1):
+		return "-.inf"
+	}
+	text := strconv.FormatFloat(value, 'f', -1, bits)
+	if !strings.Contains(text, ".") {
+		return text + ".0"
+	}
+	return text
+}
+
 func isPlainHOCONString(value string) bool {
-	if value == "" || strings.Contains(value, "_") {
+	switch value {
+	case "", "true", "false", "null":
 		return false
+	}
+	if strings.Contains(value, "_") {
+		return false
+	}
+	// Ruby HOCON accepts decimal forms such as 01 and 1. that JSON rejects.
+	first := value[0]
+	if (first == '-' || first >= '0' && first <= '9') && !strings.ContainsAny(value, "xX") {
+		if _, err := strconv.ParseFloat(value, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+			return false
+		}
 	}
 	for _, r := range value {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.' {
@@ -359,7 +422,7 @@ func yamlInlineMapContents(value map[string]any) string {
 }
 
 func isPlainYAMLString(value string) bool {
-	if value == "" {
+	if value == "" || strings.TrimSpace(value) != value || value == "-" || strings.HasPrefix(value, "- ") {
 		return false
 	}
 	if needsQuotedYAMLString(value) {
@@ -374,8 +437,8 @@ func isPlainYAMLString(value string) bool {
 	return !yamlResolverRetypes(value)
 }
 
-// yamlResolverRetypes reports whether a YAML 1.1 resolver (Ruby Psych — the
-// Facter consumer stack — or PyYAML) parses the plain scalar as a non-string.
+// yamlResolverRetypes reports whether supported YAML parsers can read the
+// plain scalar as a non-string.
 // Package versions exercise every shape: "36" (Integer), "43_1" (Integer 431 —
 // underscores are YAML 1.1 digit separators), "0x1F"/"0755" (hex/octal), and
 // "2026-05-14" (Date, which even raises under Psych safe_load). Verified
@@ -395,6 +458,11 @@ func yamlResolverRetypes(value string) bool {
 		}
 		if allDigits {
 			return true // digit strings beyond int64 still parse as Integer (bignum)
+		}
+		if strings.ContainsAny(digits, "eE") {
+			if _, err := strconv.ParseFloat(digits, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+				return true
+			}
 		}
 	}
 	return yamlDateShaped(value)

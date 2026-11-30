@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,6 +45,7 @@ func TestEngineDiscover_isolatesInvocationDefaults(t *testing.T) {
 		eng, err := NewEngine(EngineConfig{
 			SystemDefaults: true,
 			UseCache:       true,
+			CacheNamespace: "fixture",
 			Defaults:       &defaults,
 			Facts: []ProgrammaticFact{{
 				Name: "cache_probe",
@@ -90,15 +90,12 @@ func TestEngineDiscover_isolatesInvocationDefaults(t *testing.T) {
 	wg.Wait()
 
 	for _, f := range fixtures {
-		data, err := os.ReadFile(filepath.Join(f.cachePath, "cache_probe"))
-		if err != nil {
-			t.Fatalf("read %s cache: %v", f.name, err)
+		members := filepath.Join(f.cachePath, ".members")
+		entries, err := os.ReadDir(members)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%s cache entries = %v, %v, want one member", f.name, entries, err)
 		}
-		var cached map[string]any
-		if err := json.Unmarshal(data, &cached); err != nil {
-			t.Fatalf("decode %s cache: %v", f.name, err)
-		}
-		if got := cached["cache_probe"]; got != f.factValue {
+		if got := readNamedValueForTest(t, filepath.Join(members, entries[0].Name())); got != f.factValue {
 			t.Fatalf("%s cached value = %#v, want %q", f.name, got, f.factValue)
 		}
 	}
@@ -110,7 +107,7 @@ func TestPlanDiscovery_rereadsInvocationConfig(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "facts.conf")
 	writeConfig := func(disabled string) {
 		t.Helper()
-		if err := os.WriteFile(configPath, []byte(`global: { disable: ["`+disabled+`"] }`), 0o600); err != nil {
+		if err := os.WriteFile(configPath, []byte(`facts: { disable: ["`+disabled+`"] }`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

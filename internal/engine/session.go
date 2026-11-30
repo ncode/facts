@@ -19,9 +19,12 @@ import (
 // external facts already cap themselves with externalFactCommandTimeout.
 var coreCommandTimeout = 30 * time.Second
 
+const commandPipeGrace = 250 * time.Millisecond
+
 type hostOS interface {
 	goos() string
 	run(context.Context, string, ...string) string
+	kernelRelease(context.Context) string
 	readFile(string) ([]byte, error)
 	readDir(string) ([]os.DirEntry, error)
 	stat(string) (os.FileInfo, error)
@@ -45,6 +48,7 @@ func (osHost) run(ctx context.Context, name string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, coreCommandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cmdName, args...)
+	cmd.WaitDelay = commandPipeGrace
 	cmd.Env = coreCommandEnv(os.Environ(), runtime.GOOS)
 	data, err := cmd.Output()
 	if err != nil {
@@ -181,8 +185,9 @@ func (osHost) environ() []string {
 // the same probe agree within a run; a fresh Session re-reads the host, which
 // is how discovery stays current and how independent engines stay isolated.
 type Session struct {
-	ctx  context.Context
-	host hostOS
+	ctx         context.Context
+	host        hostOS
+	mountProbes *mountProbePool
 	// logger receives engine diagnostics when the session belongs to an
 	// Engine; when nil, diagnostics fall back to the process-wide handler
 	// callbacks that back the CLI and the Ruby-compat API.
@@ -211,10 +216,10 @@ type Session struct {
 	macOSSystemProfilerSoftware  memo[macOSSystemProfilerSoftware]
 	macOSSystemProfilerEthernet  memo[macOSSystemProfilerEthernet]
 	linuxDistro                  memo[linuxDistro]
-	totalPhysicalMemoryBytes     memo[int]
-	availablePhysicalMemoryBytes memo[int]
-	totalSwapMemoryBytes         memo[int]
-	availableSwapMemoryBytes     memo[int]
+	totalPhysicalMemoryBytes     memo[int64]
+	availablePhysicalMemoryBytes memo[int64]
+	totalSwapMemoryBytes         memo[int64]
+	availableSwapMemoryBytes     memo[int64]
 	swapEncrypted                memo[bool]
 	windowsMemory                memo[windowsMemory]
 	freeBSDMemoryInfo            memo[freeBSDMemoryInfo]
@@ -246,7 +251,7 @@ func NewSessionContext(ctx context.Context) *Session {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &Session{ctx: ctx, host: osHost{}, logger: slog.New(slog.DiscardHandler)}
+	return &Session{ctx: ctx, host: osHost{}, mountProbes: &mountProbes, logger: slog.New(slog.DiscardHandler)}
 }
 
 // Context returns the context this session's resolution work runs under.
@@ -279,7 +284,111 @@ func (s *Session) glob(pattern string) ([]string, error) {
 }
 
 func (s *Session) statMountpoint(path string) (mountStat, bool) {
-	return s.host.statMountpoint(path)
+	return s.statMountpointContext(s.ctx, path)
+}
+
+func (s *Session) statMountpointContext(ctx context.Context, path string) (mountStat, bool) {
+	got, completed := s.mountProbes.probe(ctx, mountProbeKey{host: s.host, path: path}, func() mountProbeResult {
+		stats, ok := s.host.statMountpoint(path)
+		return mountProbeResult{stats: stats, ok: ok}
+	})
+	return got.stats, completed && got.ok
+}
+
+const mountProbeTimeout = 200 * time.Millisecond
+const mountCollectionTimeout = 2 * time.Second
+const mountProbeLimit = 4
+
+type mountProbeKey struct {
+	host hostOS
+	path string
+	bulk bool
+}
+
+type mountProbeResult struct {
+	stats mountStat
+	ok    bool
+	bulk  map[string]mountStat
+}
+
+type mountProbeCall struct {
+	done   chan struct{}
+	result mountProbeResult
+}
+
+type mountProbePool struct {
+	mu      sync.Mutex
+	pending map[mountProbeKey]*mountProbeCall
+	changed chan struct{}
+}
+
+var mountProbes mountProbePool
+
+func (p *mountProbePool) probe(parent context.Context, key mountProbeKey, probe func() mountProbeResult) (mountProbeResult, bool) {
+	ctx, cancel := context.WithTimeout(parent, mountProbeTimeout)
+	defer cancel()
+	call := p.start(ctx, key, probe)
+	if call == nil {
+		return mountProbeResult{}, false
+	}
+	select {
+	case <-call.done:
+		return call.result, ctx.Err() == nil
+	case <-ctx.Done():
+		return mountProbeResult{}, false
+	}
+}
+
+func (p *mountProbePool) start(ctx context.Context, key mountProbeKey, probe func() mountProbeResult) *mountProbeCall {
+	for {
+		p.mu.Lock()
+		if ctx.Err() != nil {
+			p.mu.Unlock()
+			return nil
+		}
+		if call := p.pending[key]; call != nil {
+			p.mu.Unlock()
+			return call
+		}
+		if len(p.pending) < mountProbeLimit {
+			call := &mountProbeCall{done: make(chan struct{})}
+			if p.pending == nil {
+				p.pending = make(map[mountProbeKey]*mountProbeCall)
+			}
+			p.pending[key] = call
+			p.signalChangeLocked()
+			p.mu.Unlock()
+			go p.run(key, call, probe)
+			return call
+		}
+		if p.changed == nil {
+			p.changed = make(chan struct{})
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+func (p *mountProbePool) run(key mountProbeKey, call *mountProbeCall, probe func() mountProbeResult) {
+	call.result = probe()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.pending, key)
+	close(call.done)
+	p.signalChangeLocked()
+}
+
+// A newly published call can be joined even when it takes the last slot.
+func (p *mountProbePool) signalChangeLocked() {
+	if p.changed != nil {
+		close(p.changed)
+		p.changed = nil
+	}
 }
 
 func (s *Session) getenv(name string) string {
@@ -386,17 +495,17 @@ func (s *Session) cachedMacOSSystemProfilerEthernet() macOSSystemProfilerEtherne
 func (s *Session) cachedLinuxDistro() linuxDistro {
 	return s.linuxDistro.get(func() linuxDistro { return probeLinuxDistro(s) })
 }
-func (s *Session) cachedTotalPhysicalMemoryBytes() int {
-	return s.totalPhysicalMemoryBytes.get(func() int { return probeTotalPhysicalMemoryBytes(s) })
+func (s *Session) cachedTotalPhysicalMemoryBytes() int64 {
+	return s.totalPhysicalMemoryBytes.get(func() int64 { return probeTotalPhysicalMemoryBytes(s) })
 }
-func (s *Session) cachedAvailablePhysicalMemoryBytes() int {
-	return s.availablePhysicalMemoryBytes.get(func() int { return probeAvailablePhysicalMemoryBytes(s) })
+func (s *Session) cachedAvailablePhysicalMemoryBytes() int64 {
+	return s.availablePhysicalMemoryBytes.get(func() int64 { return probeAvailablePhysicalMemoryBytes(s) })
 }
-func (s *Session) cachedTotalSwapMemoryBytes() int {
-	return s.totalSwapMemoryBytes.get(func() int { return probeTotalSwapMemoryBytes(s) })
+func (s *Session) cachedTotalSwapMemoryBytes() int64 {
+	return s.totalSwapMemoryBytes.get(func() int64 { return probeTotalSwapMemoryBytes(s) })
 }
-func (s *Session) cachedAvailableSwapMemoryBytes() int {
-	return s.availableSwapMemoryBytes.get(func() int { return probeAvailableSwapMemoryBytes(s) })
+func (s *Session) cachedAvailableSwapMemoryBytes() int64 {
+	return s.availableSwapMemoryBytes.get(func() int64 { return probeAvailableSwapMemoryBytes(s) })
 }
 func (s *Session) cachedSwapEncrypted() bool {
 	return s.swapEncrypted.get(func() bool { return probeSwapEncrypted(s) })

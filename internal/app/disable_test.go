@@ -8,6 +8,64 @@ import (
 	"testing"
 )
 
+func TestRun_disableGroupMatchesCaseInsensitively(t *testing.T) {
+	for _, source := range []string{"config", "environment", "flag"} {
+		t.Run(source, func(t *testing.T) {
+			t.Setenv("FACTS_DISABLE", "")
+			config := filepath.Join(t.TempDir(), "facts.conf")
+			contents := `fact-groups: { "Inventory": ["FactErVersion"] }`
+			args := []string{"--config", config, "--no-external-facts", "--no-cache", "--json"}
+			switch source {
+			case "config":
+				contents += "\nfacts: { disable: [\"Inventory\"] }"
+			case "environment":
+				t.Setenv("FACTS_DISABLE", "iNVENTORY")
+			case "flag":
+				args = append(args, "--disable", "INVENTORY")
+			}
+			if err := os.WriteFile(config, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			if err := runForTest(&stdout, &stderr, append(args, "facterversion")); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if v, ok := got["facterversion"]; !ok || v != nil {
+				t.Errorf("facterversion = %#v, want disabled null", v)
+			}
+		})
+	}
+}
+
+func TestRun_disableGroupPrunesCaseSensitiveChildKeys(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "facts.conf")
+	if err := os.WriteFile(config, []byte(`fact-groups: {"Inventory": ["Path.BuildID"]}
+facts: { disable: ["inventory"] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"path":{"BuildID":"fixture","keep":"visible"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"--config", config, "--external-dir", dir, "--no-cache", "--json", "path"}
+	if err := runForTest(&stdout, &stderr, args); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]string
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if fields := got["path"]; len(fields) != 1 || fields["keep"] != "visible" {
+		t.Errorf("path = %#v, want only the enabled child", fields)
+	}
+}
+
 func TestRun_disableOptionDropsNamedFacts(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "site.yaml"), []byte("alpha: 1\nbeta: 2\ngamma: 3\n"), 0o600); err != nil {

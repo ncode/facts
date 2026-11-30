@@ -2,12 +2,83 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestMetadataClientPolicy(t *testing.T) {
+	first := newMetadataHTTPClient(time.Second)
+	second := newMetadataHTTPClient(2 * time.Second)
+	if first.CheckRedirect == nil || !errors.Is(first.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
+		t.Error("metadata client must refuse redirects")
+	}
+	transport := first.Transport.(*http.Transport)
+	if first.Transport != second.Transport || transport.IdleConnTimeout <= 0 || transport.MaxIdleConns <= 0 {
+		t.Error("metadata clients must share a bounded idle pool")
+	}
+}
+
+func TestMetadataClientRejectsRedirect(t *testing.T) {
+	client := newMetadataHTTPClient(time.Second)
+	if client.CheckRedirect == nil || !errors.Is(client.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
+		t.Fatal("redirect refusal must be configured before making a request")
+	}
+	var followups atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/" {
+			http.Redirect(w, req, "/next", http.StatusFound)
+			return
+		}
+		followups.Add(1)
+	}))
+	t.Cleanup(server.Close)
+	if _, _, ok := fetchMetadata(t.Context(), client, http.MethodGet, server.URL, nil); ok {
+		t.Error("redirect returned available metadata")
+	}
+	if got := followups.Load(); got != 0 {
+		t.Errorf("follow-up requests = %d, want zero", got)
+	}
+}
+
+func TestMetadataClientReusesConnectionsAndExpiresIdleOnes(t *testing.T) {
+	closed := make(chan struct{}, 2)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("metadata"))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	first, second := newMetadataHTTPClient(time.Second), newMetadataHTTPClient(time.Second)
+	transport := first.Transport.(*http.Transport).Clone()
+	transport.IdleConnTimeout = 500 * time.Millisecond
+	first.Transport, second.Transport = transport, transport
+	for i, client := range []*http.Client{first, second} {
+		var reused atomic.Bool
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) { reused.Store(info.Reused) },
+		})
+		_, _, ok := fetchMetadata(ctx, client, http.MethodGet, server.URL, nil)
+		if !ok || reused.Load() != (i == 1) {
+			t.Fatalf("request %d available = %v, reused = %v", i, ok, reused.Load())
+		}
+	}
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("metadata connection did not close after becoming idle")
+	}
+}
 
 func TestNewMetadataHTTPClientIsProxyLess(t *testing.T) {
 	client := newMetadataHTTPClient(3 * time.Second)

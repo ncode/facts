@@ -4,28 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"regexp"
 	"runtime"
 	"strings"
 )
-
-var blocklistPattern = regexp.MustCompile(`(?is)blocklist\s*[:=]\s*\[(.*?)\]`)
-
-// disablePattern matches the facts-native `disable` key, the native spelling of
-// the Facter-compatible `blocklist`. It is anchored on a key boundary so it does
-// not match `disable` embedded in another word or value.
-var disablePattern = regexp.MustCompile(`(?is)(?:^|[\s{,])disable\s*[:=]\s*\[(.*?)\]`)
-var externalDirPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])external-dir\s*[:=]\s*(\[(.*?)\]|"([^"]*)"|'([^']*)'|([^,\n\r}]+))`)
-var debugPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])debug\s*[:=]\s*(true|false)`)
-var verbosePattern = regexp.MustCompile(`(?is)(?:^|[\s{,])verbose\s*[:=]\s*(true|false)`)
-var logLevelPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])log-level\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z_]+))`)
-var noExternalFactsPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])no-external-facts\s*[:=]\s*(true|false)`)
-var forceDotResolutionPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])force-dot-resolution\s*[:=]\s*(true|false)`)
-var sequentialPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])sequential\s*[:=]\s*(true|false)`)
-var ttlsPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])ttls\s*[:=]\s*\[(.*?)\]`)
-var ttlEntryPattern = regexp.MustCompile(`(?is)\{\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^}]+?))\s*\}`)
-var factGroupPattern = regexp.MustCompile(`(?is)(?:^|[\s{,])(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*[:=]\s*(\[(.*?)\]|"([^"]*)"|'([^']*)'|([A-Za-z0-9_.-]+))`)
-var configArrayValuePattern = regexp.MustCompile(`"([^"]*)"|'([^']*)'|([^,\]\s]+)`)
 
 // Config contains the supported Facter config values loaded from a config file.
 type Config struct {
@@ -123,27 +104,7 @@ func readConfigOptionsFile(path string, log *slog.Logger, defaults DiscoveryDefa
 		log.Warn(fmt.Sprintf("Facts failed to read config file %s: invalid config", path))
 		return Config{}, nil
 	}
-	cliSection := configSection(content, "cli")
-	sequential, sequentialSet := configBoolValue(content, sequentialPattern)
-	// The facts-native `disable` key supersedes the Facter-compatible
-	// `blocklist` when present; otherwise `blocklist` is read unchanged.
-	disabled := lowerConfigValues(configList(content, blocklistPattern))
-	if disable := lowerConfigValues(configList(content, disablePattern)); disable != nil {
-		disabled = disable
-	}
-	return Config{
-		Disabled:           disabled,
-		ExternalDirs:       configList(content, externalDirPattern),
-		Debug:              configBool(cliSection, debugPattern),
-		Verbose:            configBool(cliSection, verbosePattern),
-		LogLevel:           configString(cliSection, logLevelPattern),
-		NoExternalFacts:    configBool(content, noExternalFactsPattern),
-		ForceDotResolution: configBool(content, forceDotResolutionPattern),
-		Sequential:         sequential,
-		SequentialSet:      sequentialSet,
-		TTLs:               configTTLs(content),
-		FactGroups:         configFactGroups(content),
-	}, nil
+	return parseConfigFields(content), nil
 }
 
 func invalidConfigContent(content string) bool {
@@ -244,220 +205,194 @@ func platformDefaultConfigPathFor(goos string) string {
 	return "/etc/puppetlabs/facter/facter.conf"
 }
 
-func configList(content string, pattern *regexp.Regexp) []string {
-	matches := pattern.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	values := []string{}
-	for _, match := range matches {
-		value := match[1]
-		if len(match) > 2 && match[2] != "" {
-			value = match[2]
-		}
-		values = append(values, quotedConfigValues(value)...)
-	}
-	return values
+type configField struct {
+	key   string
+	value string
 }
 
-func configTTLs(content string) []FactTTL {
-	factsSection := configSection(content, "facts")
-	matches := ttlsPattern.FindAllStringSubmatch(factsSection, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	ttls := []FactTTL{}
-	for _, match := range matches {
-		entries := ttlEntryPattern.FindAllStringSubmatch(match[1], -1)
-		if len(entries) == 0 {
+func parseConfigFields(content string) Config {
+	var config Config
+	var nativeDisabled []string
+	for _, section := range configFields(configBody(strings.TrimSpace(content), '{', '}')) {
+		name := strings.ToLower(section.key)
+		if name != "global" && name != "cli" && name != "facts" && name != "fact-groups" {
 			continue
 		}
-		if ttls == nil {
-			ttls = make([]FactTTL, 0, len(entries))
+		if !strings.HasPrefix(section.value, "{") {
+			continue
 		}
-		for _, entry := range entries {
-			ttls = append(ttls, FactTTL{Fact: firstConfigValue(entry[1], entry[2], entry[3]), TTL: strings.TrimSpace(firstConfigValue(entry[4], entry[5], entry[6]))})
-		}
-	}
-	return ttls
-}
-
-func configFactGroups(content string) []FactGroup {
-	section := configSection(content, "fact-groups")
-	matches := factGroupPattern.FindAllStringSubmatch(section, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	groups := make([]FactGroup, 0, len(matches))
-	for _, match := range matches {
-		facts := quotedConfigValues(match[5])
-		if len(facts) == 0 {
-			facts = []string{firstConfigValue(match[6], match[7], match[8])}
-		}
-		groups = append(groups, FactGroup{Name: firstConfigValue(match[1], match[2], match[3]), Facts: facts})
-	}
-	return groups
-}
-
-func quotedConfigValues(content string) []string {
-	matches := configArrayValuePattern.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	values := make([]string, 0, len(matches))
-	for _, match := range matches {
-		values = append(values, firstConfigValue(match[1], match[2], match[3]))
-	}
-	return values
-}
-
-func configSection(content, name string) string {
-	open := configSectionOpenBrace(content, name)
-	if open < 0 {
-		return ""
-	}
-	depth := 0
-	for i := open; i < len(content); i++ {
-		switch content[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return content[open+1 : i]
+		for _, field := range configFields(configBody(section.value, '{', '}')) {
+			if name == "fact-groups" {
+				config.FactGroups = append(config.FactGroups, FactGroup{Name: field.key, Facts: configValues(field.value)})
+				continue
+			}
+			key := strings.ToLower(field.key)
+			value := strings.ToLower(field.value)
+			enabled := value == "true"
+			switch {
+			case (name == "facts" || name == "cli") && key == "disable" && strings.HasPrefix(field.value, "["):
+				nativeDisabled = appendConfigValues(nativeDisabled, field.value)
+			case (name == "facts" || name == "cli") && key == "blocklist" && strings.HasPrefix(field.value, "["):
+				config.Disabled = appendConfigValues(config.Disabled, field.value)
+			case name == "facts" && key == "ttls" && strings.HasPrefix(field.value, "["):
+				for _, item := range configValues(field.value) {
+					if strings.HasPrefix(item, "{") {
+						for _, ttl := range configFields(configBody(item, '{', '}')) {
+							config.TTLs = append(config.TTLs, FactTTL{Fact: ttl.key, TTL: strings.TrimSpace(configUnquote(ttl.value))})
+						}
+					}
+				}
+			case (name == "global" || name == "cli") && key == "external-dir":
+				config.ExternalDirs = appendConfigValues(config.ExternalDirs, field.value)
+			case (name == "global" || name == "cli") && key == "force-dot-resolution":
+				config.ForceDotResolution = config.ForceDotResolution || enabled
+			case (name == "global" || name == "cli") && key == "no-external-facts":
+				config.NoExternalFacts = config.NoExternalFacts || enabled
+			case (name == "global" || name == "cli") && key == "sequential":
+				if enabled || value == "false" {
+					config.Sequential, config.SequentialSet = enabled, true
+				}
+			case name == "cli" && key == "debug":
+				config.Debug = config.Debug || enabled
+			case name == "cli" && key == "verbose":
+				config.Verbose = config.Verbose || enabled
+			case name == "cli" && key == "log-level":
+				config.LogLevel = firstConfigValue(config.LogLevel, configUnquote(field.value))
 			}
 		}
 	}
-	return content[open+1:]
+	if nativeDisabled != nil {
+		config.Disabled = nativeDisabled
+	}
+	for i, value := range config.Disabled {
+		config.Disabled[i] = strings.ToLower(value)
+	}
+	return config
 }
 
-func configSectionOpenBrace(content, name string) int {
-	depth := 0
-	for i := 0; i < len(content); {
-		i = skipConfigSpaceCommentsAndStrings(content, i)
-		if i >= len(content) {
-			return -1
-		}
-		switch content[i] {
-		case '{':
-			depth++
-			i++
+func appendConfigValues(values []string, value string) []string {
+	if values == nil {
+		values = []string{}
+	}
+	return append(values, configValues(value)...)
+}
+
+func configFields(content string) []configField {
+	var fields []configField
+	for rest := trimConfigSeparator(content); rest != ""; rest = trimConfigSeparator(rest) {
+		end := configTokenEnd(rest, " \t\r\n:=,{}[]")
+		key := configUnquote(rest[:end])
+		if end == 0 {
+			rest = rest[1:]
 			continue
-		case '}':
-			if depth > 0 {
+		}
+		rest = strings.TrimLeft(rest[end:], " \t\r\n")
+		if rest == "" || rest[0] != ':' && rest[0] != '=' {
+			rest = rest[configScalarEnd(rest):]
+			continue
+		}
+		rest = strings.TrimLeft(rest[1:], " \t\r\n")
+		end = configScalarEnd(rest)
+		if end > 0 {
+			fields = append(fields, configField{key: key, value: strings.TrimSpace(rest[:end])})
+		}
+		rest = rest[end:]
+	}
+	return fields
+}
+
+func configValues(raw string) []string {
+	if !strings.HasPrefix(raw, "[") {
+		return []string{configUnquote(raw)}
+	}
+	var values []string
+	for rest := trimConfigSeparator(configBody(raw, '[', ']')); rest != ""; rest = trimConfigSeparator(rest) {
+		end := configTokenEnd(rest, " \t\r\n,{}[]")
+		if end == 0 {
+			rest = rest[1:]
+			continue
+		}
+		values = append(values, configUnquote(rest[:end]))
+		rest = rest[end:]
+	}
+	return values
+}
+
+func configBody(value string, open, close byte) string {
+	if value == "" || value[0] != open {
+		return value
+	}
+	value = value[1:]
+	if len(value) != 0 && value[len(value)-1] == close {
+		value = value[:len(value)-1]
+	}
+	return value
+}
+
+func trimConfigSeparator(s string) string {
+	return strings.TrimLeft(s, " \t\r\n,")
+}
+
+func configUnquote(s string) string {
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[0] == s[len(s)-1] {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+func configScalarEnd(s string) int {
+	if s == "" {
+		return 0
+	}
+	if strings.ContainsRune("[{\"'", rune(s[0])) {
+		return configTokenEnd(s, "")
+	}
+	if i := strings.IndexAny(s, ",\n\r}]"); i >= 0 {
+		return i
+	}
+	return len(s)
+}
+
+func configTokenEnd(s, bareSeparators string) int {
+	if s == "" {
+		return 0
+	}
+	switch s[0] {
+	case '"', '\'':
+		return configQuoteEnd(s)
+	case '[', '{':
+		depth := 1
+		for i := 1; i < len(s); i++ {
+			switch s[i] {
+			case '"', '\'':
+				i += configQuoteEnd(s[i:]) - 1
+			case '[', '{':
+				depth++
+			case ']', '}':
 				depth--
-			}
-			i++
-			continue
-		}
-		if depth != 0 {
-			i++
-			continue
-		}
-		if !configNameAt(content, i, name) {
-			i++
-			continue
-		}
-		j := skipConfigSpaceCommentsAndStrings(content, i+len(name))
-		if j >= len(content) || content[j] != ':' && content[j] != '=' {
-			i++
-			continue
-		}
-		j = skipConfigSpaceCommentsAndStrings(content, j+1)
-		if j < len(content) && content[j] == '{' {
-			return j
-		}
-		i++
-	}
-	return -1
-}
-
-func configNameAt(content string, pos int, name string) bool {
-	if pos > 0 {
-		prev := content[pos-1]
-		if prev == '_' || prev == '-' || prev == '.' || prev >= '0' && prev <= '9' || prev >= 'A' && prev <= 'Z' || prev >= 'a' && prev <= 'z' {
-			return false
-		}
-	}
-	if len(content)-pos < len(name) || !strings.EqualFold(content[pos:pos+len(name)], name) {
-		return false
-	}
-	if next := pos + len(name); next < len(content) {
-		b := content[next]
-		if b == '_' || b == '-' || b == '.' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' {
-			return false
-		}
-	}
-	return true
-}
-
-func skipConfigSpaceCommentsAndStrings(content string, i int) int {
-	for i < len(content) {
-		switch content[i] {
-		case ' ', '\t', '\r', '\n', ',':
-			i++
-		case '#':
-			for i < len(content) && content[i] != '\n' {
-				i++
-			}
-		case '"':
-			i++
-			for i < len(content) {
-				if content[i] == '\\' {
-					i += 2
-					continue
+				if depth == 0 {
+					return i + 1
 				}
-				if content[i] == '"' {
-					i++
-					break
-				}
-				i++
 			}
-		default:
+		}
+		return len(s)
+	default:
+		if i := strings.IndexAny(s, bareSeparators); i >= 0 {
 			return i
 		}
+		return len(s)
 	}
-	return i
 }
 
-func lowerConfigValues(values []string) []string {
-	for i, value := range values {
-		values[i] = strings.ToLower(value)
-	}
-	return values
-}
-
-func configBool(content string, pattern *regexp.Regexp) bool {
-	matches := pattern.FindAllStringSubmatch(content, -1)
-	for _, match := range matches {
-		if len(match) > 1 && strings.EqualFold(match[1], "true") {
-			return true
+func configQuoteEnd(s string) int {
+	for i := 1; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+		} else if s[i] == s[0] {
+			return i + 1
 		}
 	}
-	return false
-}
-
-func configBoolValue(content string, pattern *regexp.Regexp) (bool, bool) {
-	matches := pattern.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return false, false
-	}
-	last := matches[len(matches)-1]
-	if len(last) < 2 {
-		return false, false
-	}
-	return strings.EqualFold(last[1], "true"), true
-}
-
-func configString(content string, pattern *regexp.Regexp) string {
-	matches := pattern.FindAllStringSubmatch(content, -1)
-	for _, match := range matches {
-		value := firstConfigValue(match[1:]...)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
+	return len(s)
 }
 
 func firstConfigValue(values ...string) string {

@@ -2,12 +2,10 @@ package engine
 
 import (
 	"fmt"
-	"log/slog"
-	"strconv"
+	"iter"
+	"maps"
 	"strings"
 )
-
-const rubyTTLUnits = "ns, nanos, nanoseconds, us, micros, microseconds, ms, milis, milliseconds, s, seconds, m, minutes, h, hours, d, days"
 
 // FactGroup is a named set of facts used by Facter's block/cache group CLI.
 type FactGroup struct {
@@ -32,14 +30,15 @@ func MergeFactGroups(defaults, configured []FactGroup) []FactGroup {
 	merged := append([]FactGroup(nil), defaults...)
 	indexes := make(map[string]int, len(merged))
 	for i, group := range merged {
-		indexes[group.Name] = i
+		indexes[strings.ToLower(group.Name)] = i
 	}
 	for _, group := range configured {
-		if index, ok := indexes[group.Name]; ok {
+		key := strings.ToLower(group.Name)
+		if index, ok := indexes[key]; ok {
 			merged[index] = group
 			continue
 		}
-		indexes[group.Name] = len(merged)
+		indexes[key] = len(merged)
 		merged = append(merged, group)
 	}
 	return merged
@@ -72,118 +71,21 @@ func FormatFactGroups(groups []FactGroup) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// GroupTTLSeconds returns the configured TTL for fact in seconds.
-func GroupTTLSeconds(ttls []FactTTL, fact string, log *slog.Logger) (int64, bool) {
-	for _, ttl := range ttls {
-		if ttl.Fact != fact {
-			continue
-		}
-		seconds, ok := ttlSeconds(ttl.TTL, log)
-		return seconds, ok
-	}
-	return 0, false
-}
-
-func ttlSeconds(value string, log *slog.Logger) (int64, bool) {
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0, false
-	}
-	end := 0
-	if value[0] == '-' || value[0] == '+' {
-		end = 1
-	}
-	for end < len(value) && value[end] >= '0' && value[end] <= '9' {
-		end++
-	}
-	if end == 0 || value[:end] == "-" || value[:end] == "+" {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(value[:end], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	rest := strings.TrimSpace(value[end:])
-	unit := "ms"
-	if rest != "" {
-		if strings.ContainsAny(rest, " \t\n\r") {
-			return 0, false
-		}
-		unit = rest
-	}
-	multiplier, divisor, ok := ttlUnitScale(unit)
-	if !ok {
-		log.Error(fmt.Sprintf("Could not parse time unit %s (try %s)", rubyTTLLogUnit(unit), rubyTTLUnits))
-		return 0, false
-	}
-	return n * multiplier / divisor, true
-}
-
-func rubyTTLLogUnit(unit string) string {
-	if len(unit) > 2 && !strings.HasSuffix(unit, "s") {
-		return unit + "s"
-	}
-	return unit
-}
-
-func ttlUnitScale(unit string) (multiplier, divisor int64, ok bool) {
-	switch unit {
-	case "ns", "nanos", "nanosecond", "nanoseconds":
-		return 1, 1_000_000_000, true
-	case "us", "micros", "microsecond", "microseconds":
-		return 1, 1_000_000, true
-	case "ms", "milis", "millisecond", "milliseconds":
-		return 1, 1_000, true
-	case "s", "second", "seconds":
-		return 1, 1, true
-	case "m", "minute", "minutes":
-		return 60, 1, true
-	case "h", "hour", "hours":
-		return 3600, 1, true
-	case "d", "day", "days":
-		return 86400, 1, true
-	}
-	if strings.EqualFold(unit, "ns") || strings.EqualFold(unit, "nanos") || strings.EqualFold(unit, "nanosecond") || strings.EqualFold(unit, "nanoseconds") {
-		return 1, 1_000_000_000, true
-	}
-	if strings.EqualFold(unit, "us") || strings.EqualFold(unit, "micros") || strings.EqualFold(unit, "microsecond") || strings.EqualFold(unit, "microseconds") {
-		return 1, 1_000_000, true
-	}
-	if strings.EqualFold(unit, "ms") || strings.EqualFold(unit, "milis") || strings.EqualFold(unit, "millisecond") || strings.EqualFold(unit, "milliseconds") {
-		return 1, 1_000, true
-	}
-	if strings.EqualFold(unit, "s") || strings.EqualFold(unit, "second") || strings.EqualFold(unit, "seconds") {
-		return 1, 1, true
-	}
-	if strings.EqualFold(unit, "m") || strings.EqualFold(unit, "minute") || strings.EqualFold(unit, "minutes") {
-		return 60, 1, true
-	}
-	if strings.EqualFold(unit, "h") || strings.EqualFold(unit, "hour") || strings.EqualFold(unit, "hours") {
-		return 3600, 1, true
-	}
-	if strings.EqualFold(unit, "d") || strings.EqualFold(unit, "day") || strings.EqualFold(unit, "days") {
-		return 86400, 1, true
-	}
-	return 0, 0, false
-}
-
 // DisabledFactsWithGroups expands the disabled set into concrete fact
 // names using the built-in group catalog plus any configured groups.
 func DisabledFactsWithGroups(entries []string, configured []FactGroup) map[string]bool {
 	disabled := make(map[string]bool)
 	groups := MergeFactGroups(BuiltinFactGroups(), configured)
 	for _, entry := range entries {
+		entry = strings.ToLower(entry)
 		matchedGroup := false
 		for _, group := range groups {
-			if group.Name != entry {
+			if !strings.EqualFold(group.Name, entry) {
 				continue
 			}
 			matchedGroup = true
 			for _, fact := range group.Facts {
-				disabled[fact] = true
+				disabled[strings.ToLower(fact)] = true
 			}
 		}
 		if !matchedGroup {
@@ -225,58 +127,118 @@ func factHierarchyMatch[T any](name string, lookup func(string) (T, bool)) (stri
 	}
 }
 
-// FilterDisabledFacts removes facts whose root name is disabled.
+// FilterDisabledFacts removes disabled facts and prunes their disabled children.
 func FilterDisabledFacts(facts []ResolvedFact, disabled map[string]bool) []ResolvedFact {
 	if len(disabled) == 0 {
 		return facts
 	}
 	filtered := make([]ResolvedFact, 0, len(facts))
 	for _, fact := range facts {
-		root, _, _ := strings.Cut(fact.Name, ".")
-		if disabled[fact.Name] || disabled[root] {
+		name := strings.ToLower(fact.Name)
+		if factDisabled(name, disabled) {
 			continue
 		}
-		fact.Value = pruneDisabledDescendants(fact.Name, fact.Value, disabled)
+		fact.Value = pruneDisabledDescendants(name, fact.Value, disabled)
 		filtered = append(filtered, fact)
 	}
 	return filtered
 }
 
+func factDisabled(name string, disabled map[string]bool) bool {
+	_, _, blocked := factHierarchyMatch(name, func(name string) (bool, bool) {
+		return true, disabled[name]
+	})
+	return blocked
+}
+
 func pruneDisabledDescendants(name string, value any, disabled map[string]bool) any {
-	var pruned any
 	for disabledName := range disabled {
 		if disabledName == name || !factHierarchyCovers(name, disabledName) {
 			continue
 		}
-		if pruned == nil {
-			pruned = deepCopyValue(value)
-		}
-		pruned = pruneDottedValue(pruned, strings.Split(strings.TrimPrefix(disabledName, name+"."), "."))
+		value, _ = pruneDottedValue(value, strings.Split(strings.TrimPrefix(disabledName, name+"."), "."))
 	}
-	if pruned == nil {
-		return value
-	}
-	return pruned
+	return value
 }
 
-func pruneDottedValue(value any, parts []string) any {
+func pruneDottedValue(value any, parts []string) (any, bool) {
 	if len(parts) == 0 {
-		return value
+		return value, false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		if len(parts) == 1 {
-			delete(v, parts[0])
-			return v
+		return pruneFactMap(v, maps.All(v), parts, true)
+	case map[any]any:
+		return pruneFactMap(v, maps.All(v), parts, false)
+	}
+	if row, ok := interfaceKeyedFactMap(value); ok {
+		entries := func(yield func(any, any) bool) {
+			for key, child := range row.Seq2() {
+				if !yield(key.Interface(), child.Interface()) {
+					return
+				}
+			}
 		}
-		child, ok := v[parts[0]]
+		return pruneFactMap(value, entries, parts, false)
+	}
+	if row, ok := stringKeyedFactMap(value); ok {
+		// A masked descendant may have a different type than the original element.
+		entries := func(yield func(string, any) bool) {
+			for key, child := range row.Seq2() {
+				if !yield(key.String(), child.Interface()) {
+					return
+				}
+			}
+		}
+		return pruneFactMap(value, entries, parts, true)
+	}
+	sequence, index, ok := indexedFactSequence(value, parts[0])
+	if !ok {
+		return value, false
+	}
+	var replacement any
+	if len(parts) > 1 {
+		replacement, ok = pruneDottedValue(sequence.Index(index).Interface(), parts[1:])
 		if !ok {
-			return v
-		}
-		v[parts[0]] = pruneDottedValue(child, parts[1:])
-		if childMap, ok := v[parts[0]].(map[string]any); ok && len(childMap) == 0 {
-			delete(v, parts[0])
+			return value, false
 		}
 	}
-	return value
+	masked := make([]any, sequence.Len())
+	for i := range masked {
+		masked[i] = sequence.Index(i).Interface()
+	}
+	masked[index] = replacement
+	return masked, true
+}
+
+func pruneFactMap[K comparable](value any, entries iter.Seq2[K, any], parts []string, omitEmptyMaps bool) (any, bool) {
+	var copied map[K]any
+	for key, child := range entries {
+		if !strings.EqualFold(fmt.Sprint(key), parts[0]) {
+			continue
+		}
+		remove := len(parts) == 1
+		if !remove {
+			pruned, changed := pruneDottedValue(child, parts[1:])
+			if !changed {
+				continue
+			}
+			child = pruned
+			if nested, ok := child.(map[string]any); ok && omitEmptyMaps {
+				remove = len(nested) == 0
+			}
+		}
+		if copied == nil {
+			copied = maps.Collect(entries)
+		}
+		if remove {
+			delete(copied, key)
+		} else {
+			copied[key] = child
+		}
+	}
+	if copied == nil {
+		return value, false
+	}
+	return copied, true
 }

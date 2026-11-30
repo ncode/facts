@@ -177,6 +177,7 @@ func TestParseConfig_collectsRepeatedDirectoryEntries(t *testing.T) {
 	content := `global : {
   external-dir : [ "/first/external" ],
 }
+
 cli : {
   external-dir : [ "/second/external" ],
 }`
@@ -190,6 +191,30 @@ cli : {
 	}
 	if want := []string{"/first/external", "/second/external"}; !reflect.DeepEqual(got.ExternalDirs, want) {
 		t.Fatalf("ExternalDirs = %#v, want %#v", got.ExternalDirs, want)
+	}
+}
+
+func TestParseConfig_ignoresKeysInUnknownSectionsAndQuotedValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "facts.conf")
+	data := `global
+: {
+  note : "Example no-external-facts : true and external-dir : [wrong]"
+  external-dir
+  : ["/example [dev]/facts", C:/example/facts]
+}
+facts : { disable : [] }
+unknown : { disable : [packages] }
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseConfig(path, discardLog(), DiscoveryDefaults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NoExternalFacts || len(got.Disabled) != 0 ||
+		!reflect.DeepEqual(got.ExternalDirs, []string{"/example [dev]/facts", "C:/example/facts"}) {
+		t.Errorf("config = %+v, want two complete paths with neither disable setting active", got)
 	}
 }
 
@@ -792,81 +817,6 @@ func TestParseConfig_acceptsBareFactNamesAndValues(t *testing.T) {
 	}
 }
 
-func TestGroupTTLSeconds_convertsRubyCompatibleUnits(t *testing.T) {
-	tests := []struct {
-		name string
-		ttls []FactTTL
-		fact string
-		want int64
-	}{
-		{name: "minutes", ttls: []FactTTL{{Fact: "operating system", TTL: "30 minutes"}}, fact: "operating system", want: 1800},
-		{name: "nanoseconds", ttls: []FactTTL{{Fact: "operating system", TTL: "10000000000000 ns"}}, fact: "operating system", want: 10000},
-		{name: "bare milliseconds", ttls: []FactTTL{{Fact: "memory", TTL: "10000"}}, fact: "memory", want: 10},
-		{name: "short hours", ttls: []FactTTL{{Fact: "hostname", TTL: "30 h"}}, fact: "hostname", want: 108000},
-		{name: "singular hour", ttls: []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, fact: "operating system", want: 3600},
-		{name: "singular day", ttls: []FactTTL{{Fact: "memory", TTL: "1 day"}}, fact: "memory", want: 86400},
-		{name: "nanos alias", ttls: []FactTTL{{Fact: "operating system", TTL: "10000000000000 nanos"}}, fact: "operating system", want: 10000},
-		{name: "micros alias", ttls: []FactTTL{{Fact: "memory", TTL: "10000000 micros"}}, fact: "memory", want: 10},
-		{name: "milis alias", ttls: []FactTTL{{Fact: "hostname", TTL: "10000 milis"}}, fact: "hostname", want: 10},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := GroupTTLSeconds(tt.ttls, tt.fact, discardLog())
-			if !ok {
-				t.Fatalf("GroupTTLSeconds(%q) did not find TTL", tt.fact)
-			}
-			if got != tt.want {
-				t.Fatalf("GroupTTLSeconds(%q) = %d, want %d", tt.fact, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestTTLUnitScaleSupportsRubyCompatibleAliases(t *testing.T) {
-	tests := []struct {
-		unit       string
-		multiplier int64
-		divisor    int64
-	}{
-		{unit: "ns", multiplier: 1, divisor: 1_000_000_000},
-		{unit: "nanosecond", multiplier: 1, divisor: 1_000_000_000},
-		{unit: "nanoseconds", multiplier: 1, divisor: 1_000_000_000},
-		{unit: "us", multiplier: 1, divisor: 1_000_000},
-		{unit: "microsecond", multiplier: 1, divisor: 1_000_000},
-		{unit: "microseconds", multiplier: 1, divisor: 1_000_000},
-		{unit: "ms", multiplier: 1, divisor: 1_000},
-		{unit: "millisecond", multiplier: 1, divisor: 1_000},
-		{unit: "milliseconds", multiplier: 1, divisor: 1_000},
-		{unit: "s", multiplier: 1, divisor: 1},
-		{unit: "second", multiplier: 1, divisor: 1},
-		{unit: "seconds", multiplier: 1, divisor: 1},
-		{unit: "m", multiplier: 60, divisor: 1},
-		{unit: "minute", multiplier: 60, divisor: 1},
-		{unit: "h", multiplier: 3600, divisor: 1},
-		{unit: "hours", multiplier: 3600, divisor: 1},
-		{unit: "d", multiplier: 86400, divisor: 1},
-		{unit: "days", multiplier: 86400, divisor: 1},
-	}
-	for _, tt := range tests {
-		t.Run(tt.unit, func(t *testing.T) {
-			multiplier, divisor, ok := ttlUnitScale(tt.unit)
-			if !ok || multiplier != tt.multiplier || divisor != tt.divisor {
-				t.Fatalf("ttlUnitScale(%q) = %d, %d, %v; want %d, %d, true", tt.unit, multiplier, divisor, ok, tt.multiplier, tt.divisor)
-			}
-		})
-	}
-	if _, _, ok := ttlUnitScale("fortnight"); ok {
-		t.Fatal("ttlUnitScale(fortnight) ok = true, want false")
-	}
-	if got := rubyTTLLogUnit("fortnight"); got != "fortnights" {
-		t.Fatalf("rubyTTLLogUnit(fortnight) = %q, want fortnights", got)
-	}
-	if got := rubyTTLLogUnit("ms"); got != "ms" {
-		t.Fatalf("rubyTTLLogUnit(ms) = %q, want ms", got)
-	}
-}
-
 func TestFactGroupName_returnsGroupContainingFact(t *testing.T) {
 	groups := []FactGroup{{Name: "operating system", Facts: []string{"os", "os.name"}}}
 
@@ -932,76 +882,6 @@ func TestFormatFactGroupsRendersRubyCompatibleRows(t *testing.T) {
 	}
 }
 
-func TestGroupTTLSeconds_returnsFalseForMissingOrInvalidTTL(t *testing.T) {
-	tests := []struct {
-		name string
-		ttls []FactTTL
-		fact string
-	}{
-		{name: "missing", ttls: []FactTTL{{Fact: "operating system", TTL: "30 minutes"}}, fact: "memory"},
-		{name: "invalid unit", ttls: []FactTTL{{Fact: "hostname", TTL: "30 invalid_unit"}}, fact: "hostname"},
-		{name: "invalid number", ttls: []FactTTL{{Fact: "hostname", TTL: "many hours"}}, fact: "hostname"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got, ok := GroupTTLSeconds(tt.ttls, tt.fact, discardLog()); ok {
-				t.Fatalf("GroupTTLSeconds(%q) = %d, true; want false", tt.fact, got)
-			}
-		})
-	}
-}
-
-func TestGroupTTLSeconds_logsRubyCompatibleInvalidUnitError(t *testing.T) {
-	errors := []string{}
-	logger := captureLogger(nil, nil, &errors)
-
-	if got, ok := GroupTTLSeconds([]FactTTL{{Fact: "hostname", TTL: "30 invalid_unit"}}, "hostname", logger); ok {
-		t.Fatalf("GroupTTLSeconds(hostname) = %d, true; want false", got)
-	}
-	if len(errors) != 1 {
-		t.Fatalf("errors = %#v, want one error", errors)
-	}
-	want := "Could not parse time unit invalid_units (try ns, nanos, nanoseconds, us, micros, microseconds, ms, milis, milliseconds, s, seconds, m, minutes, h, hours, d, days)"
-	if errors[0] != want {
-		t.Fatalf("error = %q, want %q", errors[0], want)
-	}
-}
-
-func TestGroupTTLSecondsAcceptsCaseInsensitiveUnits(t *testing.T) {
-	tests := []struct {
-		ttl  string
-		want int64
-	}{
-		{ttl: "1000000000 NANOSECOND", want: 1},
-		{ttl: "1000000 MICROSECOND", want: 1},
-		{ttl: "1000 MILLISECOND", want: 1},
-		{ttl: "2 SECOND", want: 2},
-		{ttl: "2 MINUTE", want: 120},
-		{ttl: "2 HOUR", want: 7200},
-		{ttl: "2 DAY", want: 172800},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.ttl, func(t *testing.T) {
-			got, ok := GroupTTLSeconds([]FactTTL{{Fact: "os", TTL: tt.ttl}}, "os", nil)
-			if !ok || got != tt.want {
-				t.Fatalf("GroupTTLSeconds(%q) = %d, %v; want %d, true", tt.ttl, got, ok, tt.want)
-			}
-		})
-	}
-}
-
-func TestGroupTTLSecondsRejectsMalformedTTLTokens(t *testing.T) {
-	for _, ttl := range []string{"", "+", "-", "999999999999999999999999999999999999 seconds", "1 hour extra"} {
-		t.Run(ttl, func(t *testing.T) {
-			if got, ok := GroupTTLSeconds([]FactTTL{{Fact: "os", TTL: ttl}}, "os", discardLog()); ok {
-				t.Fatalf("GroupTTLSeconds(%q) = %d, true; want false", ttl, got)
-			}
-		})
-	}
-}
-
 func TestDisabledFactsForFiltering_retiredLegacyGroupBlocksNothing(t *testing.T) {
 	blocked := DisabledFactsWithGroups([]string{"legacy"}, nil)
 
@@ -1043,12 +923,12 @@ func TestFilterDisabledFacts_blocksExactNameAndRoot(t *testing.T) {
 	}
 }
 
-func TestFilterDisabledFactsKeepsFlatDottedFactWhenMiddleSegmentDisabled(t *testing.T) {
-	facts := []ResolvedFact{{Name: "a.b.c", Value: "kept", Type: "file"}}
+func TestFilterDisabledFactsDropsFlatDottedFactWhenMiddleSegmentDisabled(t *testing.T) {
+	facts := []ResolvedFact{{Name: "a.b.c", Value: "blocked", Type: "external"}}
 
 	got := FilterDisabledFacts(facts, map[string]bool{"a.b": true})
-	if !reflect.DeepEqual(got, facts) {
-		t.Fatalf("FilterDisabledFacts(a.b) = %#v, want flat dotted fact kept %#v", got, facts)
+	if len(got) != 0 {
+		t.Fatalf("FilterDisabledFacts(a.b) = %#v, want descendant omitted", got)
 	}
 
 	if got := FilterDisabledFacts(facts, map[string]bool{"a": true}); len(got) != 0 {
@@ -1144,7 +1024,7 @@ func TestFilterDisabledFactsPrunesEmptyMapsAndKeepsOriginalValue(t *testing.T) {
 	if _, ok := original["release"]; !ok {
 		t.Fatalf("original value = %#v, want unpruned source map", original)
 	}
-	if got := pruneDottedValue(map[string]any{"name": "Ubuntu"}, nil); !reflect.DeepEqual(got, map[string]any{"name": "Ubuntu"}) {
+	if got, changed := pruneDottedValue(map[string]any{"name": "Ubuntu"}, nil); changed || !reflect.DeepEqual(got, map[string]any{"name": "Ubuntu"}) {
 		t.Fatalf("pruneDottedValue(empty path) = %#v, want unchanged value", got)
 	}
 }

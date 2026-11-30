@@ -111,16 +111,16 @@ $ facts --json
 | `memory.system.used` | `string` | no | The display amount of physical memory in use, such as 1.00 GiB. |
 | `memory.system.used_bytes` | `integer` | no | The physical memory in use, in bytes. |
 | `mountpoints.*` | `map` | yes | A mounted filesystem, keyed by mount path. |
-| `mountpoints.*.available` | `string` | no | The display amount of free space on the mount, such as 1.00 GiB. |
-| `mountpoints.*.available_bytes` | `integer` | no | The free space on the mount, in bytes. |
-| `mountpoints.*.capacity` | `string` | no | The percentage of the mount's space in use. |
+| `mountpoints.*.available` | `string` | yes | The display amount of free space on the mount, such as 1.00 GiB. |
+| `mountpoints.*.available_bytes` | `integer` | yes | The free space on the mount, in bytes. |
+| `mountpoints.*.capacity` | `string` | yes | The percentage of the mount's space in use. |
 | `mountpoints.*.device` | `string` | no | The device backing the mount. |
 | `mountpoints.*.filesystem` | `string` | no | The filesystem type of the mount. |
 | `mountpoints.*.options` | `array` | no | The mount options the filesystem is mounted with. |
-| `mountpoints.*.size` | `string` | no | The display size of the mount, such as 100.00 GiB. |
-| `mountpoints.*.size_bytes` | `integer` | no | The size of the mount, in bytes. |
-| `mountpoints.*.used` | `string` | no | The display amount of space in use on the mount, such as 1.00 GiB. |
-| `mountpoints.*.used_bytes` | `integer` | no | The space in use on the mount, in bytes. |
+| `mountpoints.*.size` | `string` | yes | The display size of the mount, such as 100.00 GiB. |
+| `mountpoints.*.size_bytes` | `integer` | yes | The size of the mount, in bytes. |
+| `mountpoints.*.used` | `string` | yes | The display amount of space in use on the mount, such as 1.00 GiB. |
+| `mountpoints.*.used_bytes` | `integer` | yes | The space in use on the mount, in bytes. |
 | `networking.dhcp` | `string` | no | The DHCP server of the primary interface, when known. |
 | `networking.domain` | `string` | yes | The DNS domain of the host, when one is configured. |
 | `networking.fqdn` | `string` | no | The fully qualified domain name of the host. |
@@ -153,8 +153,8 @@ $ facts --json
 | `os.family` | `string` | no | The operating system family, such as Debian, RedHat, Darwin, windows, or Plan 9. |
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `packages.openbsd_pkg` | `array` | yes | Installed OpenBSD packages as {name, version, architecture} records, from /var/db/pkg (architecture from each package's +CONTENTS @arch; omitted for arch-independent packages). |
 | `partitions.*` | `map` | yes | A disk partition (or device-mapper/loop device), keyed by device path. |

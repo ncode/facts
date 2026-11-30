@@ -331,10 +331,11 @@ func TestEngineDiscoverUsesCachedValueForConfiguredFacts(t *testing.T) {
 	defaults := DiscoveryDefaults{CachePath: cacheDir}
 
 	eng, err := NewEngine(EngineConfig{
-		UseCache:     true,
-		Defaults:     &defaults,
-		ConfigLoaded: true,
-		Config:       Config{TTLs: []FactTTL{{Fact: "cache_probe", TTL: "30 days"}}},
+		UseCache:       true,
+		CacheNamespace: "fixture",
+		Defaults:       &defaults,
+		ConfigLoaded:   true,
+		Config:         Config{TTLs: []FactTTL{{Fact: "cache_probe", TTL: "30 days"}}},
 		Facts: []ProgrammaticFact{{
 			Name: "cache_probe",
 			Resolve: func(context.Context) (any, error) {
@@ -353,17 +354,22 @@ func TestEngineDiscoverUsesCachedValueForConfiguredFacts(t *testing.T) {
 	if got, err := snap.Value("cache_probe"); err != nil || got != "cached" {
 		t.Fatalf("Value(cache_probe) = %#v, %v, want cached", got, err)
 	}
-	data := readJSONFile(t, filepath.Join(cacheDir, "cache_probe"))
-	if got := data["cache_probe"]; got != "cached" {
+	members := filepath.Join(cacheDir, ".members")
+	entries, err := os.ReadDir(members)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("named cache entries = %v, %v", entries, err)
+	}
+	if got := readNamedValueForTest(t, filepath.Join(members, entries[0].Name())); got != "cached" {
 		t.Fatalf("cached cache_probe = %#v, want cached", got)
 	}
 
 	// The current cache contract is value precedence: a fresh cache entry wins.
 	cachedEng, err := NewEngine(EngineConfig{
-		UseCache:     true,
-		Defaults:     &defaults,
-		ConfigLoaded: true,
-		Config:       Config{TTLs: []FactTTL{{Fact: "cache_probe", TTL: "30 days"}}},
+		UseCache:       true,
+		CacheNamespace: "fixture",
+		Defaults:       &defaults,
+		ConfigLoaded:   true,
+		Config:         Config{TTLs: []FactTTL{{Fact: "cache_probe", TTL: "30 days"}}},
 		Facts: []ProgrammaticFact{{
 			Name: "cache_probe",
 			Resolve: func(context.Context) (any, error) {

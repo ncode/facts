@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -126,22 +128,22 @@ func (ec *ec2Client) userdata(ctx context.Context) string {
 	return body
 }
 
-func (ec *ec2Client) fetchMetadataPath(ctx context.Context, path string, depth int) (any, bool) {
-	if depth > ec2MaxDepth {
+func (ec *ec2Client) fetchMetadataPath(ctx context.Context, metadataPath string, depth int) (any, bool) {
+	if depth > ec2MaxDepth || isEC2CredentialPath(metadataPath) {
 		return "", false
 	}
-	body, ok := ec.get(ctx, path)
+	body, ok := ec.get(ctx, metadataPath)
 	if !ok {
 		return "", true
 	}
-	if !strings.HasSuffix(path, "/") {
+	if !strings.HasSuffix(metadataPath, "/") {
 		return body, true
 	}
 
 	children := metadataChildren(body)
 	result := make(map[string]any, len(children))
 	for _, child := range children {
-		childPath := path + child
+		childPath := metadataPath + child
 		value, ok := ec.fetchMetadataPath(ctx, childPath, depth+1)
 		if !ok {
 			continue
@@ -150,6 +152,23 @@ func (ec *ec2Client) fetchMetadataPath(ctx context.Context, path string, depth i
 		result[key] = value
 	}
 	return result, true
+}
+
+func isEC2CredentialPath(metadataPath string) bool {
+	u, err := url.Parse(metadataPath)
+	if err != nil {
+		return true
+	}
+	clean := path.Clean(u.Path)
+	for _, root := range [...]string{
+		"meta-data/iam/security-credentials",
+		"meta-data/identity-credentials/ec2/security-credentials",
+	} {
+		if clean == root || strings.HasPrefix(clean, root+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func metadataChildren(body string) []string {

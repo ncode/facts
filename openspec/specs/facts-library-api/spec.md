@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change introduce-facts-library-api. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Hermetic engine construction
 `facts.New` SHALL return an Engine that resolves core facts only: it MUST NOT read configuration files, scan external fact directories, execute external-fact scripts, read external-fact environment variables, or touch the persistent cache unless the corresponding functional option is supplied. A `WithSystemDefaults` option SHALL configure an Engine with full CLI-equivalent system-following behavior. The library SHALL expose no option for loading Ruby DSL fact files; `WithCustomDirs` does not exist.
 
@@ -19,7 +21,8 @@ TBD - created by archiving change introduce-facts-library-api. Update Purpose af
 - **THEN** its resolved canonical tree matches what the `facts` CLI resolves on the same host
 
 ### Requirement: Immutable engine with explicit snapshot discovery
-An Engine SHALL be immutable after construction, with all fact registrations and configuration fixed at `New`. Resolution SHALL happen only through `Discover(ctx)`, which returns an immutable Snapshot of the canonical tree. The library SHALL hold no package-global mutable state, and Engines and Snapshots SHALL be safe for concurrent use.
+
+An Engine SHALL be immutable after construction, with all fact registrations and configuration fixed at `New`. Resolution SHALL happen only through `Discover(ctx)`, which returns an immutable Snapshot of the canonical tree. Engines and Snapshots SHALL be safe for concurrent use. Discovery values, configuration, and mutable discovery state SHALL remain isolated. A process-wide host probe limit SHALL track only outstanding work and SHALL NOT retain engine configuration, fact values, or results.
 
 #### Scenario: Discovery honors context cancellation
 - **WHEN** the context passed to `Discover` is cancelled or exceeds its deadline while resolvers (including command execution and cloud-metadata requests) are running
@@ -139,3 +142,235 @@ The library SHALL derive source loading, blocklist, cache, and query-selection p
 - **THEN** no public option exists for force-dot resolution
 - **AND** the canonical Snapshot tree preserves existing dotted external and registered fact behavior
 
+### Requirement: Query scope applies to partial snapshots
+
+Discovery SHALL apply the effective query selection to successfully collected facts when cancellation interrupts source loading or resolver execution.
+
+#### Scenario: Cancellation between sources or registered resolvers
+
+- **WHEN** a queried discovery has collected requested and unrelated values and cancellation interrupts the external or registered resolution stage
+- **THEN** the snapshot MUST expose the completed requested values according to normal selection semantics and MUST omit unrelated facts
+- **AND** the joined error MUST match the context error and retain earlier reportable source errors
+
+### Requirement: One structured winner per fact name
+
+Whole-tree output, iteration, lookup, generic decode, and CLI projection SHALL select the same winner for multiple definitions of an identical fact name, following external over registered over core precedence and existing ordering within each source tier. A successfully resolved nil registered or external definition SHALL participate in precedence. Absent core values SHALL remain absent.
+
+#### Scenario: Competing maps define the same fact
+
+- **WHEN** a registered map and an external map define the same fact with different values for a child and the registered map also contains a unique child
+- **THEN** the whole tree, iteration, explicit query, and typed decode MUST expose the external map and its child value
+- **AND** the lower-priority map's unique child MUST be absent from full and queried results
+
+#### Scenario: A winning fact explicitly resolves to nil
+
+- **WHEN** a higher-priority eligible registered or external definition successfully resolves an identical name to nil
+- **THEN** the library's snapshot MUST expose the winning name with a nil value through full and queried discovery
+- **AND** a lower-priority value for that name or a child of its replaced subtree MUST NOT substitute for the winning nil
+- **AND** the CLI MUST render and report that result according to its established nil and strict-query rules
+
+### Requirement: Managed commands have a bounded pipe drain
+
+Core probes and executable external facts SHALL bound the time spent waiting for inherited output pipes after a deadline, cancellation, or direct-child exit.
+
+#### Scenario: A descendant holds an output pipe
+
+- **WHEN** a managed command times out or its direct child exits and a descendant keeps stdout or stderr open beyond the drain grace period
+- **THEN** the runner MUST return by the end of that bounded grace period subject to scheduling tolerance and MUST classify incomplete output as a command failure
+- **AND** caller cancellation MUST remain observable through the existing discovery error contract
+
+### Requirement: Registered cyclic values survive discovery
+
+Discovery and copying accessors SHALL preserve cycles in supported registered maps, slices, and pointers while isolating the source, snapshot, and returned graphs. Operations requiring JSON encoding SHALL report an error for cyclic data.
+
+#### Scenario: Discover and access a cyclic fact
+
+- **WHEN** a registered fact supplies a self-referencing map or slice
+- **THEN** discovery MUST finish and copied values from tree, iteration, and lookup MUST preserve the cycle within each returned copy
+- **AND** mutating a copy or the original value MUST leave the snapshot intact
+
+#### Scenario: Decode a cycle or shared child
+
+- **WHEN** a caller uses `As[T]` on a cyclic subtree
+- **THEN** it MUST return the zero value and an error
+- **AND** a compatible acyclic subtree containing a child shared by two branches MUST decode successfully
+
+### Requirement: Persistent named cache entries are isolated by source
+
+`WithCache()` SHALL permit shared named caching for core facts and source-identified filename caching. Persistent fact-name caching for library-registered and external facts SHALL require an explicit `WithCacheNamespace` option. An entry MUST agree with the current winning fact source before it can substitute a value. Library namespace entries MUST be isolated from the CLI and core cache. A fresh entry SHALL skip resolution when discovery can establish the eligible winner and its applicability before evaluating the value, including an eligible registered resolver. Where source evaluation is needed to establish eligibility or precedence, discovery SHALL evaluate it and preserve its reportable errors.
+
+#### Scenario: Independent engines use the same fact name
+
+- **WHEN** two cache-enabled engines register the same fact name with different resolvers and have no explicit namespace or distinct namespaces
+- **THEN** each discovery MUST return the value from its own source and entries originating from one engine MUST NOT appear in the other's results
+- **AND** the guarantee MUST hold when the discoveries overlap
+
+#### Scenario: Explicit sharing and CLI isolation
+
+- **WHEN** cache-enabled library consumers configure the same namespace for a compatible set of sources
+- **THEN** they MUST be able to reuse eligible named entries across engine instances
+- **AND** a CLI discovery or a library consumer in a different namespace MUST NOT reuse those entries
+
+#### Scenario: The winning fact changes source
+
+- **WHEN** a source with higher precedence supplies a name that has a fresh entry from a different source
+- **THEN** the higher-priority fact MUST be returned without substituting the incompatible entry
+
+#### Scenario: A compatible named cache hit skips an eligible resolver
+
+- **WHEN** a fresh named entry matches an enabled registered fact that wins precedence under the current discovery policy
+- **THEN** discovery MUST return the cached value without invoking its resolver
+- **AND** after expiry discovery MUST invoke the resolver, report any resolution error, and leave the expired value out of the result
+
+#### Scenario: Registered values are stable across cold and warm discovery
+
+- **WHEN** a named-cache value contains supported scalar values, maps, or lists, including wide integers and integral-valued floats
+- **THEN** warm discovery MUST preserve the cold Go types and exact values throughout the supported value graph
+- **AND** an unsupported representation MUST remain discoverable without being reused in a form that changes its type or value
+
+### Requirement: Exact and dotted queries agree with visible facts
+
+Within the selected dotted mode, library lookup, typed decode, and CLI queries SHALL resolve against the same visible facts as full output. An exact visible flat key SHALL win over a nested interpretation of the same query.
+
+#### Scenario: A flat key and structured parent coexist
+
+- **WHEN** the ordinary full result contains an exact flat key `inventory.branch.leaf` alongside an `inventory` object that lacks that nested child
+- **THEN** `Value`, `As`, and default CLI query output MUST return the visible flat value
+- **AND** a genuine missing key MUST still report missing
+
+#### Scenario: Look up values in the effective dotted mode
+
+- **WHEN** a dotted key is merged or rejected by the effective CLI dotted mode
+- **THEN** single and multi-query CLI output MUST use that same merged or rejected result
+- **AND** legitimately resolved nil values and supported wildcards MUST retain their query behavior
+
+### Requirement: Generic decode preserves null and number semantics
+
+`facts.As[T]` SHALL reject explicit null at a decoded position whose target cannot represent null, returning the zero `T` and a descriptive error. Built-in null-capable destinations SHALL receive nil, and custom JSON decoders SHALL retain their null handling. A numeric value decoded into a dynamic interface SHALL retain its exact canonical numeric representation as a `json.Number`.
+
+#### Scenario: Null is decoded into a non-nullable target
+
+- **WHEN** a selected fact or a present child is explicitly null and its destination is an integer, string, boolean, array, or struct using default JSON decoding
+- **THEN** decoding MUST return the zero result and an error identifying the mismatched position
+- **AND** a missing optional member MUST continue to follow ordinary struct decoding behavior
+
+#### Scenario: Dynamic fields contain wide integers
+
+- **WHEN** a dynamic interface field or collection element is decoded from a signed or unsigned integer outside the exact range of a binary64 float
+- **THEN** the result MUST contain the exact integer digits in a `json.Number`
+- **AND** a matching concrete signed or unsigned destination MUST still decode to its requested Go type with ordinary range validation
+
+### Requirement: Narrow queries limit unrelated core work
+
+For queries that can be mapped safely to core fact categories, discovery SHALL run only core categories that can affect the selected paths, their necessary siblings, or their probe dependencies. Source precedence, query projection, cancellation, and disable behavior SHALL match full discovery for the requested paths.
+
+#### Scenario: A narrow core query skips unrelated probes
+
+- **WHEN** discovery requests `os.name` and no other fact
+- **THEN** the result MUST agree with the full discovery value, and unrelated package and disk probes MUST be skipped
+
+#### Scenario: Queries span dependencies or have ambiguous matches
+
+- **WHEN** a query needs shared probes, multiple contributing categories, or a match that cannot be safely scoped
+- **THEN** discovery MUST retain every category needed for the same result as full discovery and reuse each required shared probe within the run
+
+### Requirement: Source precedence applies to nested structured winners
+
+A higher-priority explicit map definition SHALL replace a map supplied by lower-priority sources at that path. This applies to maps assembled from child facts and maps contained in a lower-priority ancestor definition.
+
+#### Scenario: An external map wins at a nested path
+
+- **WHEN** a registered child assembles its parent map and an external definition wins the parent fact
+- **THEN** full and scoped discovery MUST expose the external map and omit the displaced lower-priority children
+
+#### Scenario: An ancestor supplies the lower-priority child map
+
+- **WHEN** a registered ancestor contains a child map that an external fact defines at its own dotted path
+- **THEN** the child's value MUST come from the external fact
+
+### Requirement: Queries preserve exact child key spelling
+
+Snapshot and CLI fact queries SHALL select an exact visible child key when it exists. Existing lowercase aliases for canonical fact paths SHALL remain usable.
+
+#### Scenario: Mixed-case child
+
+- **WHEN** a visible fact map contains a child named BuildID
+- **THEN** a query using that spelling MUST return the child value in full and scoped discovery
+- **AND** a distinct lowercase literal fact MUST remain available through its exact spelling
+
+### Requirement: Typed nil collections remain nil
+
+Registered fact normalization and typed decoding SHALL distinguish nil maps and slices from non-nil empty collections.
+
+#### Scenario: Registered typed nil values
+
+- **WHEN** a resolver returns a typed nil collection at the root or within a fact
+- **THEN** the canonical tree MUST preserve its nil state
+- **AND** decoding into a compatible nullable destination MUST preserve nil and a non-nil empty input MUST remain empty
+
+### Requirement: Cache TTL diagnostics come from discovery
+
+An Engine with a configured logger SHALL report an unsupported cache TTL unit at error severity during cache policy construction.
+
+#### Scenario: Unknown duration unit
+
+- **WHEN** a cache-enabled engine discovers facts with a configured TTL unit it does not recognize
+- **THEN** the supplied logger MUST receive the diagnostic and discovery MUST proceed without caching under that invalid rule
+
+### Requirement: Literal roots constrain core discovery
+
+For literal queries the planner SHALL select only core descriptors that emit a requested root. A missing or operator-supplied root SHALL NOT widen core discovery. Requests with wildcards or no query SHALL retain conservative discovery.
+
+#### Scenario: Mixed known and unknown roots
+
+- **WHEN** a caller requests a core root and an unknown literal root together
+- **THEN** only descriptors intersecting the requested roots run and the missing value keeps its normal result
+
+#### Scenario: External-only or registered-only query
+
+- **WHEN** the requested literal root is supplied outside the core catalog
+- **THEN** source precedence and retrieval work without unrelated core probes
+
+### Requirement: Typed views require exact fixed array lengths
+
+As SHALL return an error and the zero destination value when a source sequence has a different length than its destination fixed array at any decoded depth. Slices SHALL accept variable lengths and custom JSON unmarshallers SHALL retain control of their own representation.
+
+#### Scenario: Short and long source sequences
+
+- **WHEN** a three-element fact is decoded into a two- or four-element array
+- **THEN** both decodes return an error and the zero array
+
+#### Scenario: Nested dimension mismatch
+
+- **WHEN** an array inside a struct, map, pointer or sequence has an incorrect dimension
+- **THEN** the entire decode fails and reports the affected fact and nested location
+
+### Requirement: Typed rows and nested fact winners
+
+A higher-priority scalar or sequence SHALL be eligible to replace a lower-priority map at the same nested path. Machine conversion SHALL normalize mixed-key maps nested in supported typed maps and sequences.
+
+#### Scenario: External scalar replaces a registered field
+
+- **WHEN** a registered map contains a nested object and an external dotted fact defines a scalar at that path
+- **THEN** lookup returns the external scalar
+
+#### Scenario: Decode a typed row with a mixed-key child
+
+- **WHEN** a registered array contains a string-keyed row with a mixed-key child
+- **THEN** a typed view returns the child under its normalized keys
+
+#### Scenario: An explicit ancestor already supplies a field
+
+- **WHEN** an external map is collected before a registered dotted fact targeting an existing field
+- **THEN** the external field keeps its value and the registered source can still add missing siblings
+
+#### Scenario: Address and mask a named mixed-key row
+
+- **WHEN** a dotted lookup reaches a named map with interface keys
+- **THEN** an exact string key wins and a unique string representation can select a non-string key
+- **AND** disabling that path removes matching fields from the returned parent
+
+#### Scenario: A typed row implements custom serialization
+
+- **WHEN** an addressable row implements a JSON marshaler on its pointer receiver
+- **THEN** machine conversion preserves its custom JSON representation

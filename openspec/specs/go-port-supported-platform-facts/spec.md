@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change complete-supported-platform-go-port. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Supported platform fact scope
 The Go port SHALL treat Linux, macOS/Darwin, Windows, FreeBSD, OpenBSD, NetBSD, DragonFly BSD, and illumos as supported release targets after DragonFly and illumos complete candidate-target promotion.
 
@@ -114,7 +116,7 @@ The Go port SHALL preserve supported-platform Ruby resolver fallback order and d
 - **THEN** it MUST do so through the Session's host seam (e.g. `Session.commandOutput`/`readFile`), and a test MUST be able to substitute a fake host so the resolver runs to completion without touching the real operating system
 
 ### Requirement: Virtualization and cloud parity
-The Go port SHALL match Ruby-compatible virtualization, hypervisor, and cloud metadata behavior on supported platforms, and MAY expose accurate Facts-native virtualization detection when a supported platform has stable native indicators not covered by Ruby Facter.
+The Go port SHALL match Ruby-compatible virtualization, hypervisor, and cloud metadata behavior on supported platforms, subject to the EC2 credential exclusion below, and MAY expose accurate Facts-native virtualization detection when a supported platform has stable native indicators not covered by Ruby Facter.
 
 #### Scenario: Virtualization and hypervisor facts
 - **WHEN** supported-platform virtualization facts are resolved from Linux `virt-what`, cgroups, DMI, VMware, Xen, OpenVZ, Windows OEM/netkvm/WMI indicators, macOS indicators, FreeBSD virtualization indicators, OpenBSD DMI product/vendor indicators, NetBSD DMI indicators, DragonFly DMI/PCI indicators, illumos SMBIOS/PCI indicators, or other indicators identified by the parity audit
@@ -124,6 +126,17 @@ The Go port SHALL match Ruby-compatible virtualization, hypervisor, and cloud me
 #### Scenario: Cloud metadata facts
 - **WHEN** EC2, GCE, or Azure metadata is available, invalid, blocked by virtualization/provider checks, empty, or unavailable
 - **THEN** the Go port MUST match Ruby cloud provider gating, request headers, metadata normalization, user-data behavior, nil values, and diagnostic behavior on supported platforms
+
+#### Scenario: Credential categories advertised alongside inventory metadata
+
+- **WHEN** EC2 metadata lists instance profile or instance identity role credential categories
+- **THEN** collection MUST skip the credential directories and their descendants before requesting them
+- **AND** ordinary metadata siblings MUST remain available while credential values MUST be absent from snapshots, queries, CLI output, diagnostics, and new cache writes
+
+#### Scenario: An earlier version cached EC2 credentials
+
+- **WHEN** discovery finds a fresh legacy cache group containing collected EC2 metadata that could include excluded branches
+- **THEN** discovery MUST discard or refresh the unsafe entry before serving any of its metadata, including for full and explicitly queried output
 
 ### Requirement: FreeBSD live validation
 The Go port SHALL have a repeatable FreeBSD validation path before the port is declared complete.
@@ -205,7 +218,7 @@ Facts SHALL NOT expose Ruby runtime or Puppet package-version built-ins. The can
 
 ### Requirement: Linux mountpoint size and capacity parity
 
-Linux `mountpoints.<path>` size, used, available, and capacity SHALL match `df`/Ruby Facter, including on filesystems where the statfs fundamental block size (`f_frsize`) differs from the I/O block size (`f_bsize`). Block-count totals MUST be multiplied by `f_frsize` (falling back to `f_bsize` only when `f_frsize` is zero), and `capacity` MUST be computed as `used / (used + available)` using `f_bavail` for available space, not `used / size` using `f_bfree`. macOS/Darwin and FreeBSD mountpoint values, where `f_frsize` is unavailable and `f_bsize` is the fundamental block size, MUST remain unchanged.
+Linux `mountpoints.<path>` size, used, available, and capacity SHALL match `df`/Ruby Facter, including on filesystems where the statfs fundamental block size (`f_frsize`) differs from the I/O block size (`f_bsize`). Block-count totals MUST be multiplied by `f_frsize` (falling back to `f_bsize` only when `f_frsize` is zero), and `capacity` MUST be computed as `used / (used + available)` using `f_bavail` for available space, not `used / size` using `f_bfree`. macOS/Darwin and FreeBSD MUST use `f_bsize` as the fundamental block size and report representable 64-bit byte counts independently of native integer width.
 
 #### Scenario: Frsize differs from Bsize
 
@@ -224,8 +237,14 @@ Linux `mountpoints.<path>` size, used, available, and capacity SHALL match `df`/
 
 #### Scenario: macOS and FreeBSD mountpoints unchanged
 
-- **WHEN** `mountpoints` is resolved on macOS/Darwin or FreeBSD, whose `Statfs_t` exposes `f_bsize` as the fundamental block size and no `f_frsize`
-- **THEN** the `mountpoints` size and byte values MUST be identical to the prior `f_bsize`-based behavior, while `capacity` MUST follow the same `used / (used + available)` definition Facter and `df` use
+- **WHEN** `mountpoints` is resolved on macOS/Darwin or FreeBSD for byte counts that already fit the native integer width
+- **THEN** the `mountpoints` size and byte values MUST reflect the mathematical `f_bsize`-based totals, while `capacity` MUST follow the same `used / (used + available)` definition Facter and `df` use
+
+#### Scenario: A large mount on 32-bit FreeBSD
+
+- **WHEN** a FreeBSD ARM mount reports 4,194,304 blocks of 4,096 bytes, half used and half available
+- **THEN** `size_bytes` MUST be 17179869184 and `used_bytes` and `available_bytes` MUST each be 8589934592
+- **AND** human-readable size MUST describe 16 GiB and capacity MUST be 50%
 
 ### Requirement: Linux interface-level binding fields parity
 
@@ -543,3 +562,114 @@ Removing obsolete internal test entrances SHALL NOT change core-fact match state
 - **WHEN** test-only entrances and dead utilities are removed
 - **THEN** resolved fact names, values, platform gating, fallback order, and diagnostics MUST remain unchanged on every supported and candidate release target
 
+### Requirement: Metadata requests stay on the configured provider endpoint
+
+Production EC2, GCE, and Azure clients SHALL reject HTTP redirects and use a bounded lifetime for idle connections. Provider timeouts, cancellation, and validation of response headers SHALL apply to normal requests.
+
+#### Scenario: A metadata server returns a redirect
+
+- **WHEN** a configured metadata endpoint returns an HTTP redirect
+- **THEN** the client MUST issue zero follow-up requests and handle the response as unavailable metadata
+
+#### Scenario: Discovery repeatedly runs on a provider host
+
+- **WHEN** a long-running application performs repeated metadata discovery against an endpoint that keeps connections open
+- **THEN** metadata connections MUST be reusable and unused connections MUST close within a finite idle timeout
+
+### Requirement: BSD inventory byte counts are independent of integer width
+
+FreeBSD, OpenBSD, and NetBSD memory, swap, disk, and partition byte counts SHALL preserve representable sizes across release architectures. Byte multiplication and capacity calculation MUST handle large values without integer overflow. CI SHALL execute representative sizing fixtures on a 32-bit runtime.
+
+#### Scenario: BSD inputs exceed the native signed integer range
+
+- **WHEN** 32-bit fixture execution represents a 3 GiB FreeBSD memory total and a 16 GiB GEOM disk or partition
+- **THEN** the emitted byte counts MUST be 3221225472 and 17179869184, respectively
+- **AND** 32-bit OpenBSD and NetBSD memory, partition, and swap fixtures MUST report their full byte totals with consistent capacity figures
+
+### Requirement: Mountpoint capacity collection respects discovery deadlines
+
+Linux, macOS/Darwin, and FreeBSD mount capacity probes SHALL have bounded latency and bounded in-flight work. Mount identity and successfully collected facts SHALL remain usable when capacity is unavailable. Successful measurements SHALL retain the platform's existing byte and capacity semantics.
+
+#### Scenario: One filesystem does not answer
+
+- **WHEN** a mount capacity probe fails to complete within its budget
+- **THEN** discovery MUST finish the remaining eligible work while its context is active and return any known mount identity
+- **AND** the unavailable size, used, available, and capacity fields MUST be omitted
+- **AND** repeated discoveries MUST keep outstanding probe work within a finite limit
+
+#### Scenario: Discovery is cancelled during a capacity probe
+
+- **WHEN** the caller cancels discovery or its deadline expires while a probe is pending
+- **THEN** discovery MUST return promptly with its collected partial results and an error matching the context error
+
+### Requirement: Linux kernel release is independent of command lookup
+
+Linux kernel release and version facts SHALL be gathered through the Session host seam without requiring the uname executable.
+
+#### Scenario: Host commands are unavailable
+
+- **WHEN** Linux provides kernel identity but uname cannot be found through the trusted command path
+- **THEN** full and scoped discovery MUST return the kernel release and the supported version components
+
+### Requirement: Repeated capacity collection shares outstanding work
+
+Capacity probes for the same mount and host SHALL share outstanding native work and SHALL continue to honor each caller’s cancellation and timeout budget. Completed work SHALL be eligible to run again on a later discovery.
+
+#### Scenario: Repeated discovery while a mount is unavailable
+
+- **WHEN** multiple discovery runs request the same stalled mount
+- **THEN** at most one native capacity call for that mount MAY be outstanding
+- **AND** other mounts MUST remain eligible to use the remaining capacity
+- **AND** a later collection after that native call completes MUST be able to probe the mount again
+
+### Requirement: Linux route and storage parsers preserve native fields
+
+The Linux route fallback SHALL identify the device field of a default route. Mount collection SHALL retain ordinary mounts outside the proc and sys trees. Partition metadata SHALL preserve characters encoded by lsblk pair output.
+
+#### Scenario: Default route without a gateway
+
+- **WHEN** a default route names its device directly
+- **THEN** the route fallback MUST return the named interface
+- **AND** a trailing linkdown flag MUST make that route ineligible
+
+#### Scenario: Normal mount with a shared prefix
+
+- **WHEN** an ordinary filesystem is mounted at a path such as /system-data or /processing
+- **THEN** it MUST remain in the mount inventory
+
+#### Scenario: Escaped partition label
+
+- **WHEN** lsblk encodes a character in a label or partition label as a hexadecimal escape
+- **THEN** the partition fact MUST contain the decoded character
+
+### Requirement: Primary IPv4 facts share one interface
+
+Discovery SHALL derive the primary IPv4 address and its address-specific details from the selected primary interface. Missing IPv4 data on that interface SHALL stay absent. Platform-specific DHCP output SHALL retain its documented shape.
+
+#### Scenario: Default route selects the second interface
+
+- **WHEN** two interfaces have different IPv4 bindings and the default route selects the second
+- **THEN** the primary name, address, mask and network describe the second interface
+
+#### Scenario: Primary interface has no IPv4 address
+
+- **WHEN** a configured primary interface has only IPv6 while another interface has IPv4
+- **THEN** primary IPv4 facts remain absent
+
+### Requirement: Partial bulk filesystem measurements
+
+A missing bulk mount measurement SHALL be eligible for an individual probe under the existing collection and concurrency limits.
+
+#### Scenario: A responsive mount is missing from the bulk result
+
+- **WHEN** a bulk snapshot contains one mount and omits another listed mount
+- **THEN** the cached mount uses its bulk measurement and the omitted mount uses any capacity obtained within the remaining budget
+
+### Requirement: Omit unavailable uname release data
+
+Discovery SHALL omit `os.release` when its uname probe produces an empty result on DragonFly BSD, NetBSD, OpenBSD, or macOS.
+
+#### Scenario: A release probe returns no version
+
+- **WHEN** the release probe returns empty output
+- **THEN** the discovered tree contains no `os.release` field

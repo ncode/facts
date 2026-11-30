@@ -34,6 +34,17 @@
 
 ### Changed
 
+- Large groups of dotted facts reuse tree branches during assembly, reducing
+  memory allocation and processing time.
+
+- Narrow queries limit core work to relevant categories and shared probes.
+- Fresh, source-compatible named cache entries can skip eligible callbacks.
+  Named cache entries now preserve supported Go value types and rebuild on
+  first use after upgrading.
+- `facts.As` returns `json.Number` for dynamically decoded numbers and rejects
+  explicit null for destinations that cannot represent it.
+- Release artifacts and checksums require passing native checks for the exact
+  commit used to build them.
 - Internal, behavior-preserving refactor of CLI option intake and fact
   disabling/gating metadata: runtime parsing now derives from the shared option
   registry, core fact gating and built-in fact groups derive from one engine
@@ -51,7 +62,94 @@
   the version fast path's crutch exports) are removed. No public API, CLI flag,
   output, input-source precedence, diagnostic, or cache behavior changes.
 
+### Security
+
+- Builds now require Go 1.26.11 or newer to include the standard-library security fixes.
+
+- External filenames use consistent case folding for disables. Fully disabled
+  registered facts are skipped before their callbacks run.
+- Disable rules now cover array elements and their fields. Cloud metadata
+  clients reject redirects and expire idle connections.
+- Library-supplied facts use named persistent caches only when the caller
+  supplies `WithCacheNamespace`. Cache hits preserve source precedence.
+
+- EC2 inventory skips instance profile and instance identity role credential
+  branches before retrieving metadata. Discovery discards old cache groups
+  containing EC2 metadata. Review access to any previously exported inventory.
+
 ### Fixed
+
+- Omit `os.release` when uname returns no version on macOS, DragonFly BSD, NetBSD, or OpenBSD.
+
+- Higher-priority nested values can replace a lower-priority map. Typed rows containing mixed-key maps decode through the Go API. On macOS and FreeBSD, missing entries in the bulk mount snapshot use the remaining probe budget for an individual lookup.
+
+- `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.
+
+- HOCON quotes literal `include` keys. YAML preserves the types of integral floats, infinities, NaN and native date or timestamp values.
+
+- Looking up an unknown literal fact or an external-only fact now skips unrelated core probes, including expensive Windows discovery commands.
+
+- On multihomed systems, the top-level IPv4 address, network, netmask and DHCP server now come from the selected primary interface.
+
+- Dotted lookups and disable rules now reach fields inside registered arrays and slices of typed string-keyed maps.
+
+- Release packaging and cleanup reject competing writers in one output directory. Cleanup preserves neighboring files when the output path contains spaces.
+
+- Release publication now requires Linux container and distribution checks
+  to pass for the commit used to build the archives.
+
+- Linux discovery handles gateway-free default routes, retains ordinary mounts
+  with names that start like special filesystem paths, and decodes escaped
+  partition labels.
+
+- YAML and HOCON keep mixed scalar-key mappings structured and report key
+  collisions. HOCON preserves strings that resemble other scalar types, and
+  dotted lookups report ambiguous key spellings as missing.
+
+- Disabling a nested path preserves sibling branches that share the same
+  registered value. Indexed disable rules also mask elements of typed arrays
+  and slices while retaining their positions.
+
+- Distribution builds checksum exactly their selected archives, including
+  Linux-only and Windows-only builds in a reused output directory.
+
+- Cache TTL units are case-insensitive. The Go library reports unsupported
+  units through its configured logger.
+
+- YAML symbol aliases give precedence to their literal keys. JSON output
+  renders mixed YAML mappings and reports key collisions. YAML output
+  preserves whitespace and numeric-looking strings when parsed.
+
+- Nested external maps keep precedence over registered children. Queries
+  reach case-sensitive child keys, and Go snapshots preserve typed nil
+  collections.
+- Disable controls match configured group names and their members without
+  regard to case. Single `facterversion` queries honor environment overrides.
+
+- Linux reports the kernel release without requiring an installed `uname`
+  command. The schema allows rolling distributions to omit release numbers.
+- Concurrent discoveries share outstanding filesystem capacity probes for
+  the same mount, leaving probe capacity available for healthy mounts.
+
+- Mount capacity measurements are bounded on Linux, macOS, and FreeBSD.
+  Mount identity remains available when a capacity measurement times out.
+- An explicitly resolved nil overrides a competing lower-priority value.
+- YAML and HOCON preserve empty collections, nested nulls, and masked array
+  positions. YAML preserves string keys that look like other scalar types.
+- Queries agree with visible flat and structured facts. Configuration parsing
+  recognizes supported keys in their owning sections.
+- Named cache members expire independently with deterministic TTL precedence.
+  Filename cache hits preserve normalized numeric types.
+- BSD ARM memory, swap, disk, and partition byte counts retain 64-bit precision.
+
+- Partial discovery honors disabled facts and query scope. Whole-tree and
+  individual views agree on the winning source for a structured fact.
+- Persistent cache hits preserve exact integers. Filename TTLs reuse all
+  eligible facts from an external file or executable across queries.
+- Fact commands bound the wait for output pipes held open by descendants.
+- Go snapshots preserve cycles in registered values. Typed decoding reports an
+  error for a cyclic subtree.
+- FreeBSD ARM mount facts report byte counts above 2 GiB accurately.
 
 - Fully disabled multi-output and shared-output core resolvers now skip their
   probe work, including demand-driven DMI/GCE sharing; enabled sibling roots,

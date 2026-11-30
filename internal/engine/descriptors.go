@@ -1,6 +1,9 @@
 package engine
 
-import "slices"
+import (
+	"slices"
+	"sync"
+)
 
 type coreFactSchedulingPolicy string
 
@@ -10,6 +13,7 @@ const (
 )
 
 type coreFactDescriptor struct {
+	alwaysEmits  bool
 	root         string
 	group        string
 	groupOrder   int
@@ -21,9 +25,7 @@ type coreFactDescriptor struct {
 type coreFactBuild struct {
 	s              *Session
 	goos           string
-	virtualization virtualization
-	virtualFact    any
-	isVirtualFact  any
+	virtualization func() virtualization
 }
 
 var coreFactDescriptors = []coreFactDescriptor{
@@ -32,12 +34,14 @@ var coreFactDescriptors = []coreFactDescriptor{
 		policy:       coreFactAlwaysEager,
 		assemble:     func(*coreFactBuild) []ResolvedFact { return []ResolvedFact{{Name: "facterversion", Value: Version}} },
 		emittedRoots: []string{"facterversion"},
+		alwaysEmits:  true,
 	},
 	{
 		root:   "is_virtual",
 		policy: coreFactAlwaysEager,
 		assemble: func(b *coreFactBuild) []ResolvedFact {
-			return []ResolvedFact{{Name: "is_virtual", Value: b.isVirtualFact}}
+			_, value := virtualizationFactValues(b.virtualization())
+			return []ResolvedFact{{Name: "is_virtual", Value: value}}
 		},
 		emittedRoots: []string{"is_virtual"},
 	},
@@ -50,12 +54,14 @@ var coreFactDescriptors = []coreFactDescriptor{
 			return []ResolvedFact{{Name: "path", Value: currentPathEntries(b.goos, b.s.getenv)}}
 		},
 		emittedRoots: []string{"path"},
+		alwaysEmits:  true,
 	},
 	{
 		root:   "virtual",
 		policy: coreFactAlwaysEager,
 		assemble: func(b *coreFactBuild) []ResolvedFact {
-			return []ResolvedFact{{Name: "virtual", Value: b.virtualFact}}
+			value, _ := virtualizationFactValues(b.virtualization())
+			return []ResolvedFact{{Name: "virtual", Value: value}}
 		},
 		emittedRoots: []string{"virtual"},
 	},
@@ -175,7 +181,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 		root:   "az_metadata",
 		policy: coreFactGateable,
 		assemble: func(b *coreFactBuild) []ResolvedFact {
-			return azureFacts(b.s.Context(), newAzureClient(azureMetadataBaseURL, nil), b.virtualization)
+			return azureFacts(b.s.Context(), newAzureClient(azureMetadataBaseURL, nil), b.virtualization())
 		},
 		emittedRoots: []string{"az_metadata", "cloud"},
 	},
@@ -183,7 +189,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 		root:   "ec2_metadata",
 		policy: coreFactGateable,
 		assemble: func(b *coreFactBuild) []ResolvedFact {
-			return ec2Facts(b.s, newEC2Client(ec2MetadataBaseURL, nil), b.virtualization)
+			return ec2Facts(b.s, newEC2Client(ec2MetadataBaseURL, nil), b.virtualization())
 		},
 		emittedRoots: []string{"cloud", "ec2_metadata", "ec2_userdata"},
 	},
@@ -191,7 +197,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 		root:   "gce",
 		policy: coreFactGateable,
 		assemble: func(b *coreFactBuild) []ResolvedFact {
-			return platformGCEFacts(b.s.Context(), b.goos, b.virtualization, dmiBIOSVendor(b.s.cachedDMI()), newGCEClient(gceMetadataBaseURL, nil))
+			return platformGCEFacts(b.s.Context(), b.goos, b.virtualization(), dmiBIOSVendor(b.s.cachedDMI()), newGCEClient(gceMetadataBaseURL, nil))
 		},
 		emittedRoots: []string{"cloud", "gce"},
 	},
@@ -210,15 +216,10 @@ func (d coreFactDescriptor) shouldRun(disabled map[string]bool) bool {
 }
 
 func newCoreFactBuild(s *Session) *coreFactBuild {
-	goos := s.goos()
-	virtualization := detectVirtualization(s)
-	virtualFact, isVirtualFact := virtualizationFactValues(virtualization)
 	return &coreFactBuild{
 		s:              s,
-		goos:           goos,
-		virtualization: virtualization,
-		virtualFact:    virtualFact,
-		isVirtualFact:  isVirtualFact,
+		goos:           s.goos(),
+		virtualization: sync.OnceValue(func() virtualization { return detectVirtualization(s) }),
 	}
 }
 

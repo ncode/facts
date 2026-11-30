@@ -37,18 +37,12 @@ fact-groups : {
 	}
 }
 
-func BenchmarkGroupTTLSeconds(b *testing.B) {
-	ttls := []FactTTL{
-		{Fact: "timezone", TTL: "30 days"},
-		{Fact: "networking", TTL: "1 hour"},
-		{Fact: "operating system", TTL: "10000000000000 ns"},
-	}
-
+func BenchmarkParseCacheTTL(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		seconds, ok := GroupTTLSeconds(ttls, "operating system", discardLog())
-		if !ok || seconds != 10000 {
-			b.Fatalf("GroupTTLSeconds() = %d, %t; want 10000, true", seconds, ok)
+		duration, ok := parseTTLDuration("10000000000000 ns", nil)
+		if !ok || duration.Seconds() != 10000 {
+			b.Fatalf("parseTTLDuration() = %v, %t, want 10000 seconds", duration, ok)
 		}
 	}
 }

@@ -135,6 +135,22 @@ func TestWindowsReleaseFinderMatchesRuby(t *testing.T) {
 	}
 }
 
+func TestLinuxKernelReleaseWithoutUname(t *testing.T) {
+	host := &fakeHostOS{
+		platform:             "linux",
+		kernelReleaseFixture: "6.12.34-fixture",
+		emptyRunDefault:      true,
+	}
+	s := NewSessionContext(t.Context())
+	s.host = host
+	if got := s.cachedKernelRelease(); got != "6.12.34-fixture" {
+		t.Fatalf("cachedKernelRelease() = %q, want native fixture", got)
+	}
+	if len(host.runCalls) != 0 {
+		t.Fatalf("kernel release executed commands: %#v", host.runCalls)
+	}
+}
+
 func TestCurrentOSReleaseWindowsUsesKernelAndDescriptionData(t *testing.T) {
 	t.Parallel()
 
@@ -787,6 +803,19 @@ func TestCurrentOSReleaseNetBSDUsesKernelReleaseMap(t *testing.T) {
 	wantCalls := []fakeHostRunCall{{name: "uname", args: []string{"-r"}}}
 	if !reflect.DeepEqual(host.runCalls, wantCalls) {
 		t.Fatalf("run calls = %#v, want %#v", host.runCalls, wantCalls)
+	}
+}
+
+func TestMissingUnameReleaseIsOmitted(t *testing.T) {
+	for _, platform := range []string{"dragonfly", "netbsd", "openbsd", "darwin"} {
+		t.Run(platform, func(t *testing.T) {
+			s := NewSessionContext(t.Context())
+			s.host = &fakeHostOS{platform: platform, runOutputs: map[string]string{fakeRunKey("uname", "-r"): ""}}
+			tree := Collection([]ResolvedFact{{Name: "os.release", Value: probeOSRelease(s)}})
+			if _, exists := digValue(tree, []string{"os", "release"}); exists {
+				t.Errorf("unavailable OS release was emitted: %#v", tree)
+			}
+		})
 	}
 }
 

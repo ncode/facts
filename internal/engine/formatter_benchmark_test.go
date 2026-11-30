@@ -51,6 +51,8 @@ func BenchmarkFormatHOCON(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = FormatHOCON(projection)
+		if _, err := FormatHOCON(projection); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

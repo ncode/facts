@@ -50,7 +50,7 @@ func parseWindowsMemory(input string, log *slog.Logger) windowsMemory {
 	}
 }
 
-func probeTotalPhysicalMemoryBytes(s *Session) int {
+func probeTotalPhysicalMemoryBytes(s *Session) int64 {
 	switch s.goos() {
 	case "darwin":
 		out := s.commandOutput("sysctl", "-n", "hw.memsize")
@@ -61,67 +61,67 @@ func probeTotalPhysicalMemoryBytes(s *Session) int {
 		if err != nil {
 			return 0
 		}
-		return int(value)
+		return value
 	case "freebsd":
 		return freeBSDMemoryValue(s.cachedFreeBSDMemoryInfo().System, "total_bytes")
 	case "netbsd", "openbsd", "dragonfly", "illumos":
 		return freeBSDMemoryValue(s.cachedBSDMemoryInfo().System, "total_bytes")
 	case "linux":
-		return parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "MemTotal")
+		return int64(parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "MemTotal"))
 	case "windows":
-		return s.cachedWindowsMemory().TotalBytes
+		return int64(s.cachedWindowsMemory().TotalBytes)
 	case "plan9":
-		return parsePlan9SwapMemoryTotal(readText("/dev/swap", s.readFile))
+		return int64(parsePlan9SwapMemoryTotal(readText("/dev/swap", s.readFile)))
 	}
 	return 0
 }
 
-func probeAvailablePhysicalMemoryBytes(s *Session) int {
+func probeAvailablePhysicalMemoryBytes(s *Session) int64 {
 	switch s.goos() {
 	case "darwin":
 		out := s.commandOutput("vm_stat")
 		if out == "" {
 			return 0
 		}
-		return parseDarwinVMStatAvailableBytes(out)
+		return int64(parseDarwinVMStatAvailableBytes(out))
 	case "freebsd":
 		return freeBSDMemoryValue(s.cachedFreeBSDMemoryInfo().System, "available_bytes")
 	case "netbsd", "openbsd", "dragonfly", "illumos":
 		return freeBSDMemoryValue(s.cachedBSDMemoryInfo().System, "available_bytes")
 	case "linux":
-		return parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "MemAvailable")
+		return int64(parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "MemAvailable"))
 	case "windows":
-		return s.cachedWindowsMemory().AvailableBytes
+		return int64(s.cachedWindowsMemory().AvailableBytes)
 	default:
 		return 0
 	}
 }
 
-func probeTotalSwapMemoryBytes(s *Session) int {
+func probeTotalSwapMemoryBytes(s *Session) int64 {
 	switch s.goos() {
 	case "darwin":
-		return s.cachedDarwinSwapUsage().TotalBytes
+		return int64(s.cachedDarwinSwapUsage().TotalBytes)
 	case "freebsd":
 		return freeBSDMemoryValue(s.cachedFreeBSDMemoryInfo().Swap, "total_bytes")
 	case "netbsd", "openbsd", "dragonfly", "illumos":
 		return freeBSDMemoryValue(s.cachedBSDMemoryInfo().Swap, "total_bytes")
 	case "linux":
-		return parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "SwapTotal")
+		return int64(parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "SwapTotal"))
 	default:
 		return 0
 	}
 }
 
-func probeAvailableSwapMemoryBytes(s *Session) int {
+func probeAvailableSwapMemoryBytes(s *Session) int64 {
 	switch s.goos() {
 	case "darwin":
-		return s.cachedDarwinSwapUsage().AvailableBytes
+		return int64(s.cachedDarwinSwapUsage().AvailableBytes)
 	case "freebsd":
 		return freeBSDMemoryValue(s.cachedFreeBSDMemoryInfo().Swap, "available_bytes")
 	case "netbsd", "openbsd", "dragonfly", "illumos":
 		return freeBSDMemoryValue(s.cachedBSDMemoryInfo().Swap, "available_bytes")
 	case "linux":
-		return parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "SwapFree")
+		return int64(parseLinuxMeminfoBytes(s.cachedLinuxMeminfo(), "SwapFree"))
 	default:
 		return 0
 	}
@@ -156,7 +156,7 @@ func probeFreeBSDMemoryInfo(s *Session) freeBSDMemoryInfo {
 	if s.goos() != "freebsd" {
 		return freeBSDMemoryInfo{}
 	}
-	return parseFreeBSDMemory(map[string]int{
+	return parseFreeBSDMemory(map[string]int64{
 		"vm.stats.vm.v_page_size":    freeBSDSysctlInt(s, "vm.stats.vm.v_page_size"),
 		"vm.stats.vm.v_page_count":   freeBSDSysctlInt(s, "vm.stats.vm.v_page_count"),
 		"vm.stats.vm.v_active_count": freeBSDSysctlInt(s, "vm.stats.vm.v_active_count"),
@@ -167,7 +167,7 @@ func probeFreeBSDMemoryInfo(s *Session) freeBSDMemoryInfo {
 func probeBSDMemoryInfo(s *Session) bsdMemoryInfo {
 	switch s.goos() {
 	case "netbsd", "openbsd":
-		values := map[string]int{
+		values := map[string]int64{
 			"hw.physmem": bsdSysctlInt(s, "hw.physmem64", "hw.physmem"),
 		}
 		for key, value := range parseBSDVMStatCounters(s.commandOutput("vmstat", "-s")) {
@@ -175,7 +175,7 @@ func probeBSDMemoryInfo(s *Session) bsdMemoryInfo {
 		}
 		return parseBSDMemory(values, s.commandOutput("swapctl", "-sk"))
 	case "dragonfly":
-		values := map[string]int{
+		values := map[string]int64{
 			"hw.physmem": bsdSysctlInt(s, "hw.physmem"),
 		}
 		for key, value := range parseBSDVMStatCounters(s.commandOutput("vmstat", "-s")) {
@@ -193,17 +193,17 @@ func probeBSDMemoryInfo(s *Session) bsdMemoryInfo {
 	}
 }
 
-func freeBSDSysctlInt(s *Session, name string) int {
-	value, err := strconv.Atoi(strings.TrimSpace(s.commandOutput("sysctl", "-n", name)))
+func freeBSDSysctlInt(s *Session, name string) int64 {
+	value, err := strconv.ParseInt(strings.TrimSpace(s.commandOutput("sysctl", "-n", name)), 10, 64)
 	if err != nil {
 		return 0
 	}
 	return value
 }
 
-func bsdSysctlInt(s *Session, names ...string) int {
+func bsdSysctlInt(s *Session, names ...string) int64 {
 	for _, name := range names {
-		value, err := strconv.Atoi(strings.TrimSpace(s.commandOutput("sysctl", "-n", name)))
+		value, err := strconv.ParseInt(strings.TrimSpace(s.commandOutput("sysctl", "-n", name)), 10, 64)
 		if err == nil && value > 0 {
 			return value
 		}
@@ -211,35 +211,38 @@ func bsdSysctlInt(s *Session, names ...string) int {
 	return 0
 }
 
-func freeBSDMemoryValue(values map[string]any, key string) int {
-	value, ok := values[key].(int)
-	if !ok {
+func freeBSDMemoryValue(values map[string]any, key string) int64 {
+	switch v := values[key].(type) {
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	default:
 		return 0
 	}
-	return value
 }
 
-func parseFreeBSDMemory(sysctlValues map[string]int, swapinfoOutput string) freeBSDMemoryInfo {
+func parseFreeBSDMemory(sysctlValues map[string]int64, swapinfoOutput string) freeBSDMemoryInfo {
 	return freeBSDMemoryInfo{
 		System: parseFreeBSDSystemMemory(sysctlValues),
 		Swap:   parseFreeBSDSwapMemory(swapinfoOutput),
 	}
 }
 
-func parseFreeBSDSystemMemory(values map[string]int) map[string]any {
+func parseFreeBSDSystemMemory(values map[string]int64) map[string]any {
 	pagesize := values["vm.stats.vm.v_page_size"]
 	pageCount := values["vm.stats.vm.v_page_count"]
 	if pagesize <= 0 || pageCount <= 0 {
 		return nil
 	}
-	total := pageCount * pagesize
-	used := (values["vm.stats.vm.v_active_count"] + values["vm.stats.vm.v_wire_count"]) * pagesize
+	total := byteCount(pageCount, pagesize)
+	used := byteCount(addByteCounts(values["vm.stats.vm.v_active_count"], values["vm.stats.vm.v_wire_count"]), pagesize)
 	available := max(0, total-used)
 	return map[string]any{
-		"available_bytes": available,
+		"available_bytes": integerFact(available),
 		"capacity":        memoryCapacity(used, total),
-		"total_bytes":     total,
-		"used_bytes":      used,
+		"total_bytes":     integerFact(total),
+		"used_bytes":      integerFact(used),
 	}
 }
 
@@ -247,9 +250,7 @@ func parseFreeBSDSwapMemory(input string) map[string]any {
 	if input == "" {
 		return nil
 	}
-	total := 0
-	used := 0
-	available := 0
+	var total, used, available int64
 	encrypted := true
 	found := false
 	for line := range strings.SplitSeq(input, "\n") {
@@ -257,22 +258,22 @@ func parseFreeBSDSwapMemory(input string) map[string]any {
 		if len(fields) < 4 || fields[0] == "Device" {
 			continue
 		}
-		lineTotal, err := strconv.Atoi(fields[1])
+		lineTotal, err := strconv.ParseInt(fields[1], 10, 64)
 		if err != nil {
 			continue
 		}
-		lineUsed, err := strconv.Atoi(fields[2])
+		lineUsed, err := strconv.ParseInt(fields[2], 10, 64)
 		if err != nil {
 			continue
 		}
-		lineAvailable, err := strconv.Atoi(fields[3])
+		lineAvailable, err := strconv.ParseInt(fields[3], 10, 64)
 		if err != nil {
 			continue
 		}
 		found = true
-		total += lineTotal * 1024
-		used += lineUsed * 1024
-		available += lineAvailable * 1024
+		total = addByteCounts(total, byteCount(lineTotal, 1024))
+		used = addByteCounts(used, byteCount(lineUsed, 1024))
+		available = addByteCounts(available, byteCount(lineAvailable, 1024))
 		encrypted = encrypted && strings.HasSuffix(fields[0], ".eli")
 	}
 	if !found {
@@ -283,22 +284,22 @@ func parseFreeBSDSwapMemory(input string) map[string]any {
 		capacity = "0%"
 	}
 	return map[string]any{
-		"available_bytes": available,
+		"available_bytes": integerFact(available),
 		"capacity":        capacity,
 		"encrypted":       encrypted,
-		"total_bytes":     total,
-		"used_bytes":      used,
+		"total_bytes":     integerFact(total),
+		"used_bytes":      integerFact(used),
 	}
 }
 
-func parseBSDMemory(sysctlValues map[string]int, swapOutput string) bsdMemoryInfo {
+func parseBSDMemory(sysctlValues map[string]int64, swapOutput string) bsdMemoryInfo {
 	return bsdMemoryInfo{
 		System: parseBSDSystemMemory(sysctlValues),
 		Swap:   parseBSDSwapMemory(swapOutput),
 	}
 }
 
-func parseDragonFlyMemory(sysctlValues map[string]int, swapOutput string) bsdMemoryInfo {
+func parseDragonFlyMemory(sysctlValues map[string]int64, swapOutput string) bsdMemoryInfo {
 	return bsdMemoryInfo{
 		System: parseBSDSystemMemory(sysctlValues),
 		Swap:   parseFreeBSDSwapMemory(swapOutput),
@@ -347,7 +348,7 @@ func parseIllumosKstatInts(input string) map[string]int {
 	return values
 }
 
-func parseBSDSystemMemory(values map[string]int) map[string]any {
+func parseBSDSystemMemory(values map[string]int64) map[string]any {
 	total := values["hw.physmem"]
 	pagesize, okPagesize := values["vmstat.bytes_per_page"]
 	active, okActive := values["vmstat.pages_active"]
@@ -355,24 +356,24 @@ func parseBSDSystemMemory(values map[string]int) map[string]any {
 	if total <= 0 || !okPagesize || !okActive || !okWired || pagesize <= 0 || active < 0 || wired < 0 {
 		return nil
 	}
-	used := (active + wired) * pagesize
+	used := byteCount(addByteCounts(active, wired), pagesize)
 	available := max(0, total-used)
 	return map[string]any{
-		"available_bytes": available,
+		"available_bytes": integerFact(available),
 		"capacity":        memoryCapacity(used, total),
-		"total_bytes":     total,
-		"used_bytes":      used,
+		"total_bytes":     integerFact(total),
+		"used_bytes":      integerFact(used),
 	}
 }
 
-func parseBSDVMStatCounters(input string) map[string]int {
-	values := map[string]int{}
+func parseBSDVMStatCounters(input string) map[string]int64 {
+	values := map[string]int64{}
 	for line := range strings.Lines(input) {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
 			continue
 		}
-		value, err := strconv.Atoi(fields[0])
+		value, err := strconv.ParseInt(fields[0], 10, 64)
 		if err != nil {
 			continue
 		}
@@ -398,26 +399,26 @@ func parseBSDSwapMemory(input string) map[string]any {
 	if len(fields) < 7 || fields[0] != "total:" {
 		return nil
 	}
-	total, err := strconv.Atoi(fields[1])
+	total, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil {
 		return nil
 	}
-	used, err := strconv.Atoi(fields[4])
+	used, err := strconv.ParseInt(fields[4], 10, 64)
 	if err != nil {
 		return nil
 	}
-	available, err := strconv.Atoi(fields[6])
+	available, err := strconv.ParseInt(fields[6], 10, 64)
 	if err != nil {
 		return nil
 	}
-	total *= 1024
-	used *= 1024
-	available *= 1024
+	total = byteCount(total, 1024)
+	used = byteCount(used, 1024)
+	available = byteCount(available, 1024)
 	return map[string]any{
-		"available_bytes": available,
+		"available_bytes": integerFact(available),
 		"capacity":        memoryCapacity(used, total),
-		"total_bytes":     total,
-		"used_bytes":      used,
+		"total_bytes":     integerFact(total),
+		"used_bytes":      integerFact(used),
 	}
 }
 
@@ -580,7 +581,7 @@ func parseDarwinMemoryAmountBytes(input string) int {
 func memoryCoreFacts(s *Session) []ResolvedFact {
 	memoryTotalBytes := s.cachedTotalPhysicalMemoryBytes()
 	if s.goos() == "plan9" {
-		return plan9MemoryCoreFacts(memoryTotalBytes)
+		return plan9MemoryCoreFacts(int(memoryTotalBytes))
 	}
 	memoryAvailableBytes := s.cachedAvailablePhysicalMemoryBytes()
 	memoryUsedBytes := max(0, memoryTotalBytes-memoryAvailableBytes)
@@ -593,12 +594,12 @@ func memoryCoreFacts(s *Session) []ResolvedFact {
 	}
 	return []ResolvedFact{
 		{Name: "memory.system.available", Value: bytesToHumanReadable(memoryAvailableBytes)},
-		{Name: "memory.system.available_bytes", Value: memoryAvailableBytes},
+		{Name: "memory.system.available_bytes", Value: integerFact(memoryAvailableBytes)},
 		{Name: "memory.system.capacity", Value: memoryCapacity(memoryUsedBytes, memoryTotalBytes)},
 		{Name: "memory.system.total", Value: bytesToHumanReadable(memoryTotalBytes)},
-		{Name: "memory.system.total_bytes", Value: memoryTotalBytes},
+		{Name: "memory.system.total_bytes", Value: integerFact(memoryTotalBytes)},
 		{Name: "memory.system.used", Value: bytesToHumanReadable(memoryUsedBytes)},
-		{Name: "memory.system.used_bytes", Value: memoryUsedBytes},
+		{Name: "memory.system.used_bytes", Value: integerFact(memoryUsedBytes)},
 		{Name: "memory.swap.available", Value: swapMemory.available},
 		{Name: "memory.swap.available_bytes", Value: swapMemory.availableBytes},
 		{Name: "memory.swap.capacity", Value: swapMemory.capacity},

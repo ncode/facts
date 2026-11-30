@@ -2,7 +2,7 @@
 
 ### Requirement: Disabling skips resolution for a dedicated resolver
 
-Facts SHALL skip a gateable resolver when every top-level fact root it can produce is disabled, and otherwise SHALL resolve it and prune only the disabled output.
+Facts SHALL skip a gateable resolver when every top-level fact root it can produce is disabled, and otherwise SHALL resolve it and prune only the disabled output. A registered resolver SHALL be gated by its registered name and the effective disabled set.
 
 #### Scenario: A standalone-resolver fact is resolution-gated
 
@@ -24,6 +24,12 @@ Facts SHALL skip a gateable resolver when every top-level fact root it can produ
 
 - **WHEN** a disabled target names a sub-fact such as `os.release`
 - **THEN** its parent resolver MUST run and the sub-fact MUST be pruned from the value
+
+#### Scenario: Disabling a registered fact or its ancestor skips the callback
+
+- **WHEN** the effective disabled set covers the registered fact name directly or through an ancestor or group
+- **THEN** discovery MUST skip the callback and omit its value in full, queried, and cache-enabled discovery
+- **AND** disabling only a descendant MUST leave the callback eligible and prune the descendant after resolution
 
 ### Requirement: Disable semantics derive from one gating descriptor table
 
@@ -64,3 +70,21 @@ The engine SHALL derive resolver gating, fact-group expansion, disabled-fact fil
 - **WHEN** `facterversion`, `is_virtual`, `path`, `virtual`, or `selinux` is named in the disabled set
 - **THEN** its inline or compatibility resolver behavior MUST remain eager
 - **AND** disabling `selinux` by name remains a no-op because its facts emit under `os.selinux`
+
+#### Scenario: Gating behavior is preserved
+
+- **WHEN** discovery runs with any disabled set
+- **THEN** resolved fact names, resolution-gating decisions, group expansion, and diagnostic bytes MUST follow the existing gating rules, including suppression of all descendants of a disabled ancestor
+- **AND** per-probe semantics hold: a disabled fact that shares a memoized probe with a kept fact skips only its own resolution while the shared probe still runs for the kept consumer
+- **AND** disabling `selinux` by name remains a no-op because its facts emit under `os.selinux`
+
+#### Scenario: Separately emitted dotted descendant
+
+- **WHEN** `inventory.private` is disabled and a source emits `inventory.private.label` as a separate fact alongside `inventory.public`
+- **THEN** full discovery and explicit lookup MUST omit the disabled descendant and retain the public sibling when selected
+
+#### Scenario: Returning a partial snapshot
+
+- **WHEN** discovery is cancelled after collecting a disabled fact or a map with a disabled descendant
+- **THEN** the same disabled-name filtering MUST apply to the partial snapshot as to a completed snapshot
+- **AND** cancellation MUST NOT publish a partial cache entry

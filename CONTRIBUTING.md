@@ -5,7 +5,7 @@ Go library and the `facts` CLI. This page is how to work on it.
 
 ## Development setup
 
-Go 1.26+ is the only requirement. The make targets wrap the standard tools:
+Go 1.26.11+ is the only requirement. The make targets wrap the standard tools:
 
 ```sh
 make build         # go build -o facts ./cmd/facts
@@ -124,6 +124,16 @@ The amd64 lab smoke targets are configured only through wrapper variables:
 `.local` wrapper scripts stay untracked. Plan 9 wrappers must invoke the
 tracked `tools/plan9-release-gate.rc` and must not add private lab details to
 the repository.
+
+## Release commit validation
+
+The release workflow resolves a single commit and runs the native tests,
+Linux container tests, and Linux distribution checks against it. Once those
+checks pass, it builds and attaches the archives and checksums for that commit.
+The tap update follows successful attachment. To retry a failed or cancelled
+validation, rerun the release workflow for the same tag after resolving the
+failing check.
+A manually dispatched run builds and uploads workflow artifacts for validation.
 
 ## The change workflow
 

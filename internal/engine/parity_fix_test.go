@@ -14,8 +14,8 @@ func TestFilesystemCapacityUsesAvailableDenominator(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		used      int
-		available int
+		used      int64
+		available int64
 		want      string
 	}{
 		// Root fs with reserved blocks: used 6.75% of size but 7.26% of

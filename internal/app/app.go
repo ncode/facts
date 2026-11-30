@@ -381,10 +381,7 @@ func canUseVersionQueryFastPath(queries, externalDirs []string, disabledFacts ma
 	if len(queries) != 1 || queries[0] != "facterversion" || timing || disabledFacts["facterversion"] {
 		return false
 	}
-	if !noExternalFacts && len(externalDirs) > 0 {
-		return false
-	}
-	return true
+	return noExternalFacts || len(externalDirs) == 0 && !engine.HasExternalEnvFact(os.Environ(), "facterversion")
 }
 
 func writeVersionQuery(stdout io.Writer, jsonOutput, yamlOutput, hoconOutput bool) error {

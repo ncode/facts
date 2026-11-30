@@ -395,6 +395,149 @@ func TestExternalFactLoader_cliModeSkipsCancelledExecutableFailures(t *testing.T
 	}
 }
 
+func TestExternalLoader_gatesCaseFoldedFilenameBeforeSourceAccess(t *testing.T) {
+	for _, source := range []struct {
+		name string
+		set  map[string]bool
+	}{
+		{"flag", DisabledUnion(Config{}, SplitDisableList("Sample.PS1"), nil)},
+		{"environment", DisabledUnion(Config{}, nil, []string{"FACTS_DISABLE=Sample.PS1"})},
+		{"config", DisabledUnion(parseConfigFields(`facts : { disable : ["Sample.PS1"] }`), nil, nil)},
+	} {
+		t.Run(source.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "Sample.PS1")
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			host := &fakeExternalFactLoaderHost{
+				goosValue: "windows",
+				runCommandFunc: func(context.Context, string, ...string) ([]byte, []byte, error) {
+					return []byte("fixture=value"), nil, nil
+				},
+				openFunc: func(string) (io.ReadCloser, error) {
+					t.Fatal("unexpected data file open")
+					return nil, nil
+				},
+			}
+			fc := NewFactCache(t.TempDir(), []FactTTL{{Fact: "Sample.PS1", TTL: "1 hour"}}, nil, discardLog())
+			loader := externalFactLoader{s: NewSessionContext(t.Context()), dirs: []string{dir}, host: host, cache: fc, blocked: source.set}
+			check := func() {
+				t.Helper()
+				facts, err := loader.load()
+				if err != nil || len(facts) != 0 || len(host.runCommandNames) != 0 {
+					t.Fatalf("disabled source returned %d facts, executed %d times, error %v", len(facts), len(host.runCommandNames), err)
+				}
+			}
+			check()
+			cachePath, _ := fc.externalSourcePath(path, source.set)
+			if err := fc.writeExternalSource(externalCacheWrite{path: cachePath,
+				facts: []ResolvedFact{{Name: "fixture", Value: "cached"}}}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			loader.blocked = nil
+			if facts, err := loader.load(); err != nil || len(facts) != 1 || len(host.runCommandNames) != 1 {
+				t.Fatalf("re-enabled source returned %d facts, executed %d times, error %v", len(facts), len(host.runCommandNames), err)
+			}
+		})
+	}
+}
+
+func TestExternalFileCache_checksSourceAndEligibility(t *testing.T) {
+	cacheDir, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	cache := NewFactCache(cacheDir, []FactTTL{{Fact: "sample.ps1", TTL: "1 hour"}}, nil, discardLog())
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(filepath.Join(dir, "sample.ps1"), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var fail bool
+	host := &fakeExternalFactLoaderHost{
+		goosValue: "windows",
+		runCommandFunc: func(_ context.Context, _ string, args ...string) ([]byte, []byte, error) {
+			if fail {
+				return nil, nil, errors.New("fixture failed")
+			}
+			return fmt.Appendf(nil, "fixture=%s\nsecret=value\n", filepath.Base(filepath.Dir(args[len(args)-1]))), nil, nil
+		},
+	}
+	var writes []externalCacheWrite
+	loader := externalFactLoader{
+		s: NewSessionContext(t.Context()), mode: externalFactLoaderLibrary, dirs: []string{first, second},
+		host: host, cache: cache, cacheWrites: &writes,
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "sample.ps1"), []byte(`{"cache_format_version":1,"fixture":"legacy"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	discover := func(wantExecs int) []ResolvedFact {
+		t.Helper()
+		host.runCommandNames = nil
+		writes = nil
+		facts, err := loader.load()
+		if err != nil || len(host.runCommandNames) != wantExecs {
+			t.Fatalf("load returned %v after %d executions, want %d", err, len(host.runCommandNames), wantExecs)
+		}
+		for _, write := range writes {
+			if err := cache.writeExternalSource(write); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return facts
+	}
+	loader.blocked = map[string]bool{"secret": true}
+	legacy, _ := cache.externalSourcePath(filepath.Join(first, "sample.ps1"), loader.blocked)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("version: 1\nfacts: [{name: fixture, value: legacy}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = discover(2)
+	got := discover(0)
+	if len(got) != 2 || got[0].Value != filepath.Base(first) || got[1].Value != filepath.Base(second) {
+		t.Fatalf("cached source ordering = %#v", got)
+	}
+	loader.blocked = nil
+	_ = discover(2)
+	if got := discover(0); len(got) != 4 {
+		t.Errorf("re-enabled field missing from cached facts: %#v", got)
+	}
+	host.recursive = true
+	if got := discover(0); len(got) != 0 {
+		t.Errorf("recursive discovery loaded cached executable: %#v", got)
+	}
+	host.recursive = false
+	loader.blocked = map[string]bool{"sample.ps1": true}
+	if got := discover(0); len(got) != 0 {
+		t.Errorf("disabled file returned cached executable: %#v", got)
+	}
+	loader.blocked = nil
+	path, _ := cache.externalSourcePath(filepath.Join(first, "sample.ps1"), nil)
+	if err := os.WriteFile(path, []byte("invalid entry"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fail = true
+	writes = nil
+	if _, err := loader.load(); err == nil || len(writes) != 0 {
+		t.Errorf("failed refresh returned %v and queued %d writes", err, len(writes))
+	}
+	fail = false
+	_ = discover(1)
+	loader.cache = nil
+	_ = discover(2)
+}
+
+func TestExternalCachePathIncludesFalseDisableEntries(t *testing.T) {
+	cache := NewFactCache(t.TempDir(), []FactTTL{{Fact: "sample.json", TTL: "1 hour"}}, nil, discardLog())
+	empty, _ := cache.externalSourcePath("sample.json", nil)
+	falseEntry, _ := cache.externalSourcePath("sample.json", map[string]bool{"sample.child": false})
+	trueEntry, _ := cache.externalSourcePath("sample.json", map[string]bool{"sample.child": true})
+	if empty == falseEntry || falseEntry == trueEntry || empty == trueEntry {
+		t.Errorf("cache paths alias across distinct disable policies")
+	}
+}
+
 func TestLoadExternalFacts_txtFacts(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "site.txt"), []byte("one=two\nthree=four=five\nempty=\n=value\ninvalid\n"), 0o600); err != nil {
@@ -538,7 +681,7 @@ func TestLoadExternalFacts_ignoresEnvironmentFactsWithoutRubyWordNames(t *testin
 		"FACTER_foo bar=ignored",
 	}
 
-	got, err := loadExternalEnvFacts(env)
+	got, err := loadExternalEnvFacts(env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +701,7 @@ func TestLoadExternalFacts_loadsFactsNativeEnvironmentFacts(t *testing.T) {
 		"FACTS_os.name=ignored",
 	}
 
-	got, err := loadExternalEnvFacts(env)
+	got, err := loadExternalEnvFacts(env, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +715,7 @@ func TestLoadExternalFacts_loadsFactsNativeEnvironmentFacts(t *testing.T) {
 }
 
 func TestLoadExternalEnvFacts_reservesDisableControlKey(t *testing.T) {
-	got, err := loadExternalEnvFacts([]string{"FACTS_DISABLE=packages,os", "FACTS_site_role=web"})
+	got, err := loadExternalEnvFacts([]string{"FACTS_DISABLE=packages,os", "FACTS_site_role=web"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +727,7 @@ func TestLoadExternalEnvFacts_reservesDisableControlKey(t *testing.T) {
 
 func TestLoadExternalEnvFacts_reservesDisableAcrossAllPrefixes(t *testing.T) {
 	for _, name := range []string{"FACTS_DISABLE", "FACTSDISABLE", "FACTER_DISABLE", "FACTERDISABLE"} {
-		got, err := loadExternalEnvFacts([]string{name + "=packages"})
+		got, err := loadExternalEnvFacts([]string{name + "=packages"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -623,7 +766,7 @@ func TestLoadExternalFacts_factsNativeEnvironmentFactsWinCollisions(t *testing.T
 		{"FACTS_site_role=native", "FACTER_site_role=compat", "FACTER_compat_only=compat", "FACTS_native_only=native"},
 		{"FACTER_site_role=compat", "FACTS_site_role=native", "FACTS_native_only=native", "FACTER_compat_only=compat"},
 	} {
-		got, err := loadExternalEnvFacts(env)
+		got, err := loadExternalEnvFacts(env, false)
 		if err != nil {
 			t.Fatal(err)
 		}

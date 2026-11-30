@@ -12,10 +12,15 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Legacy aliases are removed entirely: an explicitly queried alias behaves
@@ -99,6 +104,88 @@ func TestRun_strictQueriedNilExternalFactIsMissing(t *testing.T) {
 	}
 	if got, want := stderr.String(), "ERROR Facts - fact \"nil_fact\" does not exist.\n"; got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRun_nilExternalOverrideUsesStrictMissingContract(t *testing.T) {
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"a.json": `{"audit_override":null}`,
+		"b.json": `{"audit_override":{"child":"lower"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range [][]string{nil, {"--force-dot-resolution"}} {
+		args := append([]string{"--external-dir", dir, "--no-cache", "--json", "--disable", "packages"}, mode...)
+		var stdout, stderr bytes.Buffer
+		if err := runForTest(&stdout, &stderr, args); err != nil {
+			t.Fatal(err)
+		}
+		var full map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &full); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := full["audit_override"]; ok {
+			t.Error("full output should omit the nil winner")
+		}
+		stdout.Reset()
+		stderr.Reset()
+		err := runForTest(&stdout, &stderr, append(args, "--strict", "audit_override", "audit_override.child"))
+		if status, ok := err.(ExitStatus); !ok || status.Code() != 1 || !strings.Contains(stderr.String(), "audit_override.child") {
+			t.Errorf("strict status = %v and diagnostic = %q", err, stderr.String())
+		}
+		var selected map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &selected); err != nil {
+			t.Fatal(err)
+		}
+		if len(selected) != 2 || selected["audit_override"] != nil || selected["audit_override.child"] != nil {
+			t.Errorf("strict selected values = %#v", selected)
+		}
+	}
+}
+
+func TestRun_machineFormatsPreserveEmptyCollectionsAndNullSlots(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"audit_shapes":{"empty_map":{},"empty_list":[],"2026-01-01":"date key","items":["masked",null,"kept"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "shapes.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--external-dir", dir, "--no-cache", "--disable", "packages,audit_shapes.items.0"}
+	for _, queries := range [][]string{nil, {"audit_shapes"}, {"audit_shapes", "facterversion"}} {
+		t.Run(fmt.Sprint(queries), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if err := runForTest(&stdout, &stderr, append(append([]string{"--yaml"}, args...), queries...)); err != nil {
+				t.Fatal(err)
+			}
+			var output map[string]any
+			if err := yaml.Unmarshal(stdout.Bytes(), &output); err != nil {
+				t.Fatal(err)
+			}
+			shape, ok := output["audit_shapes"].(map[string]any)
+			if !ok || shape["2026-01-01"] != "date key" {
+				t.Fatalf("YAML shape = %#v", output["audit_shapes"])
+			}
+			if v, ok := shape["empty_map"].(map[string]any); !ok || len(v) != 0 {
+				t.Errorf("YAML empty map = %#v", shape["empty_map"])
+			}
+			if v, ok := shape["empty_list"].([]any); !ok || len(v) != 0 {
+				t.Errorf("YAML empty list = %#v", shape["empty_list"])
+			}
+			if v, ok := shape["items"].([]any); !ok || len(v) != 3 || v[0] != nil || v[1] != nil || v[2] != "kept" {
+				t.Errorf("YAML items = %#v", shape["items"])
+			}
+			stdout.Reset()
+			if err := runForTest(&stdout, &stderr, append(append([]string{"--hocon"}, args...), queries...)); err != nil {
+				t.Fatal(err)
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "empty_map={") || !strings.Contains(out, "empty_list=[]") ||
+				!strings.Contains(out, `items=[null,null,"kept"]`) {
+				t.Error("HOCON did not preserve empty collections and null positions")
+			}
+		})
 	}
 }
 
@@ -343,5 +430,183 @@ func TestRun_configBlocklistLegacyIsInert(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRun_queryPreservesVisibleChildCase(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"BuildID":"mixed","buildid":"lowercase"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "source.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err := runForTest(&stdout, &stderr, []string{"--no-cache", "--external-dir", dir, "--json", "path.BuildID", "path.buildid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["path.BuildID"] != "mixed" || got["path.buildid"] != "lowercase" {
+		t.Errorf("queries = %#v, want both case-distinct keys", got)
+	}
+}
+
+func TestRun_externalYAMLLiteralKeyWins(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  phase: literal\n  \":phase\": symbol\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 16 {
+		var stdout, stderr bytes.Buffer
+		if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "path.phase"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(stdout.String()); got != "literal" {
+			t.Fatalf("path.phase = %q, want literal", got)
+		}
+	}
+}
+
+func TestRun_externalYAMLMixedKeysFormatAsJSON(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  1: one\n  alpha: two\n  \":alpha\": symbol\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"path"}} {
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"--external-dir", dir, "--no-cache", "--json"}, queries...)
+		if err := runForTest(&stdout, &stderr, args); err != nil {
+			t.Fatalf("Run(%v): %v", queries, err)
+		}
+		var got struct {
+			Path map[string]string
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Path) != 2 || got.Path["1"] != "one" || got.Path["alpha"] != "two" {
+			t.Errorf("Run(%v) path = %#v, want both keys and the literal value", queries, got.Path)
+		}
+	}
+}
+
+func TestRun_externalYAMLMixedKeysFormatAsStructuredText(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  1: one\n  phase: ready\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]string
+	if err := yaml.Unmarshal(stdout.Bytes(), &got); err != nil || got["path"]["1"] != "one" || got["path"]["phase"] != "ready" {
+		t.Errorf("YAML output %q decoded to %#v, %v", stdout.String(), got, err)
+	}
+	stdout.Reset()
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n    1=one\n    phase=ready\n}\n"
+	if stdout.String() != want {
+		t.Errorf("HOCON output = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestRun_machineFormatsReportConvertedKeyCollision(t *testing.T) {
+	dir := t.TempDir()
+	content := "path:\n  01: numeric\n  \"1\": string\n"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"--json", "--yaml", "--hocon"} {
+		var stdout, stderr bytes.Buffer
+		err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", format, "path"})
+		if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) || stdout.Len() != 0 {
+			t.Errorf("%s result = %q, %v, want converted key collision and no output", format, stdout.String(), err)
+		}
+	}
+}
+
+func TestRun_hoconPreservesScalarStrings(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"switch":"true","missing":"null","ticket":"123","padded":"01","decimal":"1.","large":"2e9999","version":"4.2.1","text":"hello\u0007"},"other":"false"}`)
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path", "other"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`missing="null"`, `switch="true"`, `ticket="123"`, `padded="01"`, `decimal="1."`, `large="2e9999"`, `text="hello\u0007"`, `version=4.2.1`, `"other"="false"`} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("HOCON output %q does not contain %q", stdout.String(), want)
+		}
+	}
+}
+
+func TestRun_yamlOutputRoundTripsScalarStrings(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"path":{"version":"1e3","padded":" demo ","marker":"- field"}}`)
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]map[string]any
+	if err := yaml.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unparseable YAML: %v", err)
+	}
+	for name, want := range map[string]string{"version": "1e3", "padded": " demo ", "marker": "- field"} {
+		if value := got["path"][name]; value != want {
+			t.Errorf("YAML path.%s = %#v, want %q", name, value, want)
+		}
+	}
+}
+
+func TestRun_yamlPreservesNativeScalars(t *testing.T) {
+	dir := t.TempDir()
+	const data = "path: {reading: 3.0, zero: -0.0, unavailable: .nan, high: .inf, low: -.inf, expires: 2030-01-01, text: '3.0'}"
+	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]map[string]any
+	if err := yaml.Unmarshal(stdout.Bytes(), &values); err != nil {
+		t.Fatal(err)
+	}
+	got := values["path"]
+	zero, zOK := got["zero"].(float64)
+	nan, nOK := got["unavailable"].(float64)
+	if got["reading"] != 3.0 || !zOK || zero != 0 || !math.Signbit(zero) || !nOK || !math.IsNaN(nan) ||
+		got["high"] != math.Inf(1) || got["low"] != math.Inf(-1) || got["text"] != "3.0" ||
+		got["expires"] != time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC) {
+		t.Errorf("decoded YAML scalar types or values changed: %#v", got)
+	}
+}
+
+func TestRun_hoconQuotesIncludeKeys(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), []byte(`{"path":{"include":"include","rows":[{"include":"enabled"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"include"=include`, `"include"=enabled`} {
+		if !strings.Contains(stdout.String(), field) {
+			t.Errorf("HOCON missing %s in %s", field, stdout.String())
+		}
 	}
 }

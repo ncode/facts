@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"log/slog"
+	"maps"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,11 +12,37 @@ import (
 
 // ResolvedFact is a fact value after resolution and before presentation.
 type ResolvedFact struct {
-	Name      string
-	Value     any
-	UserQuery string
-	Type      string
-	File      string
+	Name        string
+	Value       any
+	UserQuery   string
+	Type        string
+	source      string
+	filenameTTL bool
+	flat        bool
+	present     bool
+	rejected    bool
+	cacheHit    bool
+}
+
+func hasResolvedValue(fact ResolvedFact) bool {
+	return fact.Value != nil || fact.present || !fact.rejected && (fact.Type == "custom" || fact.Type == "external")
+}
+
+func factWinnerIndexes(facts []ResolvedFact) map[string]int {
+	winners := make(map[string]int, len(facts))
+	for i, fact := range facts {
+		if hasResolvedValue(fact) {
+			winners[fact.Name] = i
+		}
+	}
+	return winners
+}
+
+func integerFact(value int64) any {
+	if int64(int(value)) == value {
+		return int(value)
+	}
+	return value
 }
 
 // Collection builds the structured fact tree used when no explicit query is provided.
@@ -37,28 +65,100 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // vice versa). Callers that hold a logger report the collisions; pure rendering
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
-	root := make(map[string]any, len(facts))
+	root := make(factBranch, len(facts))
+	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
-	for _, fact := range facts {
-		if fact.Value == nil {
+	winners := factWinnerIndexes(facts)
+	displaced := make(map[string]bool)
+	for i, fact := range facts {
+		if fact.Value != nil && winners[fact.Name] != i {
+			displaced[fact.Name] = true
+		}
+	}
+	for i, fact := range facts {
+		if !hasResolvedValue(fact) || winners[fact.Name] != i {
 			continue
 		}
 		parts := strings.Split(fact.Name, ".")
-		if len(parts) > 1 && fact.Type != "" && !includeTypedDotted {
-			if _, ok := root[parts[0]]; ok {
-				if !insert(root, parts, fact.Value) {
-					collisions = append(collisions, fact)
-				}
+		rank := sourceRank(fact)
+		if fact.Value == nil && !fact.present && !displaced[fact.Name] {
+			previous, found := digValue(root, parts)
+			if !found || previous == nil || rank < pathRanks[parts[0]].highest {
+				// Standalone nil facts are queryable and omitted from whole-tree output.
 				continue
 			}
+		}
+		if fact.flat && !includeTypedDotted {
 			root[fact.Name] = fact.Value
 			continue
 		}
-		if !insert(root, parts, fact.Value) {
-			collisions = append(collisions, fact)
+		previousRank, assembled := pathRanks[fact.Name]
+		replaceRoot := len(parts) == 1 && rank > previousRank.highest
+		replaceNested := len(parts) > 1 && rank > previousRank.highest
+		if len(parts) > 1 && (replaceNested || rank < pathRanks[parts[0]].highest) {
+			// An explicit ancestor supplies any child that has not been
+			// independently inserted. A sibling's rank does not own it.
+			_, ownerRank, _ := factHierarchyMatch(fact.Name, func(path string) (int, bool) {
+				rank := pathRanks[path]
+				return rank.origin, rank.explicit
+			})
+			if rank < ownerRank {
+				if _, exists := digValue(root, parts); exists {
+					continue
+				}
+			}
+			replaceNested = replaceNested && rank > ownerRank
+		}
+		if replaceRoot {
+			// A source can redefine the root assembled from lower-tier children.
+			root[fact.Name] = fact.Value
+		} else {
+			if _, exists := root[parts[0]]; len(parts) > 1 && fact.Type != "" && !includeTypedDotted && !exists {
+				root[fact.Name] = fact.Value
+				continue
+			}
+			if !root.insert(parts, fact.Value, replaceNested) {
+				collisions = append(collisions, fact)
+				continue
+			}
+		}
+		if assembled {
+			for name := range pathRanks {
+				if strings.HasPrefix(name, fact.Name+".") {
+					delete(pathRanks, name)
+				}
+			}
+		}
+		pathRanks[fact.Name] = factPathRank{highest: rank, origin: rank, explicit: true}
+		for path := fact.Name; ; {
+			i := strings.LastIndexByte(path, '.')
+			if i < 0 {
+				break
+			}
+			path = path[:i]
+			ancestor := pathRanks[path]
+			ancestor.highest = max(ancestor.highest, rank)
+			pathRanks[path] = ancestor
 		}
 	}
-	return root, collisions
+	return root.finish(), collisions
+}
+
+type factPathRank struct {
+	highest  int
+	origin   int
+	explicit bool
+}
+
+func sourceRank(fact ResolvedFact) int {
+	switch fact.Type {
+	case "custom":
+		return 1
+	case "external":
+		return 2
+	default:
+		return 0
+	}
 }
 
 // ValueForQuery returns the value selected by fact.UserQuery from fact.Value.
@@ -70,10 +170,7 @@ func ValueForQuery(fact ResolvedFact) any {
 func valueForQuery(fact ResolvedFact) (any, bool) {
 	query := fact.UserQuery
 	if query == "" || query == fact.Name {
-		if fact.Value == nil {
-			return nil, fact.Type == "custom" || fact.Type == "external"
-		}
-		return fact.Value, true
+		return fact.Value, hasResolvedValue(fact)
 	}
 	if !strings.HasPrefix(query, fact.Name+".") {
 		return digValue(fact.Value, strings.Split(query, "."))
@@ -81,27 +178,53 @@ func valueForQuery(fact ResolvedFact) (any, bool) {
 	return digValue(fact.Value, strings.Split(strings.TrimPrefix(query, fact.Name+"."), "."))
 }
 
-func insert(root map[string]any, parts []string, value any) bool {
+// factBranch marks a map owned by the current collection build.
+type factBranch map[string]any
+
+func (branch factBranch) insert(parts []string, value any, replaceMap bool) bool {
 	if len(parts) == 0 {
 		return false
 	}
+	key := parts[0]
 	if len(parts) == 1 {
-		if _, ok := root[parts[0]].(map[string]any); ok {
-			return false
+		if value != nil && !replaceMap {
+			switch branch[key].(type) {
+			case map[string]any, factBranch:
+				return false
+			}
 		}
-		root[parts[0]] = value
+		branch[key] = value
 		return true
 	}
 
-	next, ok := root[parts[0]].(map[string]any)
-	if !ok {
-		if _, exists := root[parts[0]]; exists {
+	var next factBranch
+	if current, exists := branch[key]; exists {
+		switch child := current.(type) {
+		case factBranch:
+			next = child
+		case map[string]any:
+			next = factBranch(maps.Clone(child))
+		default:
 			return false
 		}
-		next = make(map[string]any)
-		root[parts[0]] = next
 	}
-	return insert(next, parts[1:], value)
+	if next == nil {
+		next = make(factBranch)
+	}
+	if !next.insert(parts[1:], value, replaceMap) {
+		return false
+	}
+	branch[key] = next
+	return true
+}
+
+func (branch factBranch) finish() map[string]any {
+	for key, item := range branch {
+		if child, ok := item.(factBranch); ok {
+			branch[key] = child.finish()
+		}
+	}
+	return map[string]any(branch)
 }
 
 func reportCollectionCollision(log *slog.Logger, fact ResolvedFact) {
@@ -121,58 +244,82 @@ func dig(value any, parts []string) any {
 }
 
 func digValue(value any, parts []string) (any, bool) {
-	if len(parts) == 0 {
-		return value, true
-	}
-	switch v := value.(type) {
-	case map[string]any:
-		next, ok := v[parts[0]]
+	for _, part := range parts {
+		var ok bool
+		value, ok = factChild(value, part)
 		if !ok {
 			return nil, false
 		}
-		return digValue(next, parts[1:])
-	case map[any]any:
-		next, ok := v[parts[0]]
-		if !ok {
-			for key, value := range v {
-				if fmt.Sprint(key) == parts[0] {
-					next = value
-					ok = true
-					break
-				}
+	}
+	return value, true
+}
+
+func factChild(value any, part string) (any, bool) {
+	switch v := value.(type) {
+	case factBranch:
+		next, ok := v[part]
+		return next, ok
+	case map[string]any:
+		next, ok := v[part]
+		return next, ok
+	}
+	if row, ok := interfaceKeyedFactMap(value); ok {
+		key := reflect.ValueOf(part)
+		if key.Type().AssignableTo(row.Type().Key()) {
+			if child := row.MapIndex(key); child.IsValid() {
+				return child.Interface(), true
 			}
 		}
-		if !ok {
-			return nil, false
+		var match reflect.Value
+		for key, child := range row.Seq2() {
+			if fmt.Sprint(key.Interface()) == part {
+				if match.IsValid() {
+					return nil, false
+				}
+				match = child
+			}
 		}
-		return digValue(next, parts[1:])
-	case []any:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
+		if match.IsValid() {
+			return match.Interface(), true
 		}
-		return digValue(v[index], parts[1:])
-	case []string:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
-		}
-		if len(parts) > 1 {
-			return nil, false
-		}
-		return v[index], true
-	case []int:
-		index, err := strconv.Atoi(parts[0])
-		if err != nil || index < 0 || index >= len(v) {
-			return nil, false
-		}
-		if len(parts) > 1 {
-			return nil, false
-		}
-		return v[index], true
-	default:
 		return nil, false
 	}
+	if row, ok := stringKeyedFactMap(value); ok {
+		child := row.MapIndex(reflect.ValueOf(part).Convert(row.Type().Key()))
+		if child.IsValid() {
+			return child.Interface(), true
+		}
+		return nil, false
+	}
+	if sequence, index, ok := indexedFactSequence(value, part); ok {
+		return sequence.Index(index).Interface(), true
+	}
+	return nil, false
+}
+
+func interfaceKeyedFactMap(value any) (reflect.Value, bool) {
+	row := reflect.ValueOf(value)
+	return row, row.Kind() == reflect.Map && row.Type().Key().Kind() == reflect.Interface
+}
+
+func stringKeyedFactMap(value any) (reflect.Value, bool) {
+	row := reflect.ValueOf(value)
+	return row, row.Kind() == reflect.Map && row.Type().Key().Kind() == reflect.String
+}
+
+func factIndex(part string, length int) (int, bool) {
+	i, err := strconv.Atoi(part)
+	return i, err == nil && i >= 0 && i < length
+}
+
+func indexedFactSequence(value any, part string) (reflect.Value, int, bool) {
+	sequence := reflect.ValueOf(value)
+	switch sequence.Kind() {
+	case reflect.Array, reflect.Slice:
+		index, ok := factIndex(part, sequence.Len())
+		return sequence, index, ok
+	}
+	return reflect.Value{}, 0, false
 }
 
 func sortedKeys(m map[string]any) []string {

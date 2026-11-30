@@ -83,7 +83,7 @@ $ facts --json
 | `dmi.product.name` | `string` | yes | The product name of the system (the hardware model on macOS). |
 | `dmi.product.serial_number` | `string` | yes | The serial number of the system. |
 | `dmi.product.uuid` | `string` | yes | The hardware UUID of the system. |
-| `ec2_metadata` | `map` | yes | The EC2 instance metadata tree, on AWS instances. |
+| `ec2_metadata` | `map` | yes | EC2 instance metadata on AWS instances, with role credential branches omitted. |
 | `ec2_userdata` | `string` | yes | The EC2 instance user data, on AWS instances that define it. |
 | `facterversion` | `string` | no | The Facter compatibility version of the Facts engine. |
 | `identity.gid` | `integer` | no | The group identifier of the user running Facts. |
@@ -117,16 +117,16 @@ $ facts --json
 | `memory.system.used` | `string` | no | The display amount of physical memory in use, such as 1.00 GiB. |
 | `memory.system.used_bytes` | `integer` | no | The physical memory in use, in bytes. |
 | `mountpoints.*` | `map` | yes | A mounted filesystem, keyed by mount path. |
-| `mountpoints.*.available` | `string` | no | The display amount of free space on the mount, such as 1.00 GiB. |
-| `mountpoints.*.available_bytes` | `integer` | no | The free space on the mount, in bytes. |
-| `mountpoints.*.capacity` | `string` | no | The percentage of the mount's space in use. |
+| `mountpoints.*.available` | `string` | yes | The display amount of free space on the mount, such as 1.00 GiB. |
+| `mountpoints.*.available_bytes` | `integer` | yes | The free space on the mount, in bytes. |
+| `mountpoints.*.capacity` | `string` | yes | The percentage of the mount's space in use. |
 | `mountpoints.*.device` | `string` | no | The device backing the mount. |
 | `mountpoints.*.filesystem` | `string` | no | The filesystem type of the mount. |
 | `mountpoints.*.options` | `array` | no | The mount options the filesystem is mounted with. |
-| `mountpoints.*.size` | `string` | no | The display size of the mount, such as 100.00 GiB. |
-| `mountpoints.*.size_bytes` | `integer` | no | The size of the mount, in bytes. |
-| `mountpoints.*.used` | `string` | no | The display amount of space in use on the mount, such as 1.00 GiB. |
-| `mountpoints.*.used_bytes` | `integer` | no | The space in use on the mount, in bytes. |
+| `mountpoints.*.size` | `string` | yes | The display size of the mount, such as 100.00 GiB. |
+| `mountpoints.*.size_bytes` | `integer` | yes | The size of the mount, in bytes. |
+| `mountpoints.*.used` | `string` | yes | The display amount of space in use on the mount, such as 1.00 GiB. |
+| `mountpoints.*.used_bytes` | `integer` | yes | The space in use on the mount, in bytes. |
 | `networking.dhcp` | `string` | no | The DHCP server of the primary interface, when known. |
 | `networking.domain` | `string` | yes | The DNS domain of the host, when one is configured. |
 | `networking.fqdn` | `string` | no | The fully qualified domain name of the host. |
@@ -162,8 +162,8 @@ $ facts --json
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
 | `os.release.branch` | `string` | no | The FreeBSD release branch, such as RELEASE-p5. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `os.release.patchlevel` | `string` | yes | The FreeBSD patch level of the installed userland. |
 | `packages.pkg` | `array` | yes | Installed pkgng packages as {name, version, architecture} records (shared by FreeBSD and DragonFly). |

@@ -99,7 +99,7 @@ $ facts --json
 | `dmi.product.serial_number` | `string` | yes | The serial number of the system. |
 | `dmi.product.uuid` | `string` | yes | The hardware UUID of the system. |
 | `dmi.product.version` | `string` | yes | The product version of the system. |
-| `ec2_metadata` | `map` | yes | The EC2 instance metadata tree, on AWS instances. |
+| `ec2_metadata` | `map` | yes | EC2 instance metadata on AWS instances, with role credential branches omitted. |
 | `ec2_userdata` | `string` | yes | The EC2 instance user data, on AWS instances that define it. |
 | `facterversion` | `string` | no | The Facter compatibility version of the Facts engine. |
 | `filesystems` | `array` | no | The usable filesystem types, as an array of type names. |
@@ -156,16 +156,16 @@ $ facts --json
 | `memory.system.used` | `string` | no | The display amount of physical memory in use, such as 1.00 GiB. |
 | `memory.system.used_bytes` | `integer` | no | The physical memory in use, in bytes. |
 | `mountpoints.*` | `map` | yes | A mounted filesystem, keyed by mount path. |
-| `mountpoints.*.available` | `string` | no | The display amount of free space on the mount, such as 1.00 GiB. |
-| `mountpoints.*.available_bytes` | `integer` | no | The free space on the mount, in bytes. |
-| `mountpoints.*.capacity` | `string` | no | The percentage of the mount's space in use. |
+| `mountpoints.*.available` | `string` | yes | The display amount of free space on the mount, such as 1.00 GiB. |
+| `mountpoints.*.available_bytes` | `integer` | yes | The free space on the mount, in bytes. |
+| `mountpoints.*.capacity` | `string` | yes | The percentage of the mount's space in use. |
 | `mountpoints.*.device` | `string` | no | The device backing the mount. |
 | `mountpoints.*.filesystem` | `string` | no | The filesystem type of the mount. |
 | `mountpoints.*.options` | `array` | no | The mount options the filesystem is mounted with. |
-| `mountpoints.*.size` | `string` | no | The display size of the mount, such as 100.00 GiB. |
-| `mountpoints.*.size_bytes` | `integer` | no | The size of the mount, in bytes. |
-| `mountpoints.*.used` | `string` | no | The display amount of space in use on the mount, such as 1.00 GiB. |
-| `mountpoints.*.used_bytes` | `integer` | no | The space in use on the mount, in bytes. |
+| `mountpoints.*.size` | `string` | yes | The display size of the mount, such as 100.00 GiB. |
+| `mountpoints.*.size_bytes` | `integer` | yes | The size of the mount, in bytes. |
+| `mountpoints.*.used` | `string` | yes | The display amount of space in use on the mount, such as 1.00 GiB. |
+| `mountpoints.*.used_bytes` | `integer` | yes | The space in use on the mount, in bytes. |
 | `networking.dhcp` | `string` | no | The DHCP server of the primary interface, when known. |
 | `networking.domain` | `string` | yes | The DNS domain of the host, when one is configured. |
 | `networking.fqdn` | `string` | no | The fully qualified domain name of the host. |
@@ -201,15 +201,15 @@ $ facts --json
 | `os.distro.codename` | `string` | yes | The codename of the distribution release, such as noble. |
 | `os.distro.description` | `string` | no | The full description of the distribution release. |
 | `os.distro.id` | `string` | no | The distributor identifier of the distribution, such as ubuntu or debian. |
-| `os.distro.release.full` | `string` | no | The full release number of the distribution. |
-| `os.distro.release.major` | `string` | no | The major release number of the distribution. |
+| `os.distro.release.full` | `string` | yes | The full release number of the distribution. |
+| `os.distro.release.major` | `string` | yes | The major release number of the distribution. |
 | `os.distro.release.minor` | `string` | yes | The minor release number of the distribution, when it has one. |
 | `os.distro.specification` | `string` | yes | The LSB specification version, when lsb_release is installed. |
 | `os.family` | `string` | no | The operating system family, such as Debian, RedHat, Darwin, windows, or Plan 9. |
 | `os.hardware` | `string` | no | The hardware model of the machine, such as x86_64. |
 | `os.name` | `string` | no | The operating system name, such as Ubuntu, Darwin, windows, or Plan 9. |
-| `os.release.full` | `string` | no | The full release number of the operating system. |
-| `os.release.major` | `string` | no | The major release number of the operating system. |
+| `os.release.full` | `string` | yes | The full release number of the operating system. |
+| `os.release.major` | `string` | yes | The major release number of the operating system. |
 | `os.release.minor` | `string` | yes | The minor release number of the operating system, when it has one. |
 | `os.selinux.config_mode` | `string` | yes | The SELinux mode set in the config file, when SELinux is enabled. |
 | `os.selinux.config_policy` | `string` | yes | The SELinux policy set in the config file, when SELinux is enabled. |

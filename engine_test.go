@@ -159,7 +159,7 @@ facts : {
 `)
 
 	eng, err := New(
-		WithCache(),
+		WithCache(), WithCacheNamespace("fixture"),
 		WithConfigFile(configPath),
 		WithFact("cache_probe", func(context.Context) (any, error) { return "cached", nil }),
 		defaults,
@@ -177,7 +177,7 @@ facts : {
 	if _, err := first.Value("blocked_probe"); !errors.Is(err, ErrFactNotFound) {
 		t.Fatalf("first Value(blocked_probe) err = %v, want ErrFactNotFound", err)
 	}
-	if _, err := os.Stat(filepath.Join(cacheDir, "cache_probe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cacheDir, ".members")); !os.IsNotExist(err) {
 		t.Fatalf("cache file after first Discover stat err = %v, want not exist", err)
 	}
 
@@ -198,9 +198,8 @@ facts : {
 	if got, err := second.Value("blocked_probe"); err != nil || got != "visible" {
 		t.Fatalf("second Value(blocked_probe) = %#v, %v, want visible", got, err)
 	}
-	data := readCacheFile(t, filepath.Join(cacheDir, "cache_probe"))
-	if data["cache_probe"] != "cached" {
-		t.Fatalf("cached cache_probe = %#v, want cached", data["cache_probe"])
+	if value := readOnlyNamedCacheValue(t, cacheDir); value != "cached" {
+		t.Fatalf("cached cache_probe = %#v, want cached", value)
 	}
 }
 
@@ -533,17 +532,22 @@ func TestExternalFactOverridesRegisteredAndCore(t *testing.T) {
 
 	eng, err := New(
 		WithFact("site_role", func(context.Context) (any, error) { return "from-registered", nil }),
+		WithFact("site_only", func(context.Context) (any, error) { return "registered", nil }),
 		WithExternalDirs(externalDir),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := eng.Discover(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := snap.Value("site_role"); got != "from-external" {
-		t.Fatalf("Value(site_role) = %#v, want external fact winning precedence", got)
+	for _, queries := range [][]string{nil, {"site_role", "site_only", "facterversion", "missing_root"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{"site_role": "from-external", "site_only": "registered"} {
+			if got, err := snap.Value(name); got != want || err != nil {
+				t.Errorf("queries %v: Value(%q) = %v, %v, want %q", queries, name, got, err, want)
+			}
+		}
 	}
 }
 

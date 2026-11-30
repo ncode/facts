@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"reflect"
 
 	"github.com/ncode/facts/internal/engine"
 )
@@ -47,16 +48,18 @@ func (s *Snapshot) All() iter.Seq2[string, any] {
 // As decodes the canonical-tree subtree selected by query into T, reading
 // only from the resolved Snapshot — it never resolves facts itself. It works
 // uniformly for core, custom, and external facts, whatever source won
-// precedence. A shape mismatch between the subtree and T returns a non-nil
-// error and the zero T — never a partially decoded value. A missing fact
-// returns an error satisfying errors.Is(err, ErrFactNotFound).
+// precedence. A shape mismatch, including explicit null for a non-nullable
+// destination or a sequence with the wrong fixed-array length, returns an error
+// and the zero T. Numbers decoded into dynamic
+// interface values are json.Number. A missing fact returns an error satisfying
+// errors.Is(err, ErrFactNotFound).
 func As[T any](s *Snapshot, query string) (T, error) {
 	var zero T
 	value, err := s.Value(query)
 	if err != nil {
 		return zero, err
 	}
-	jsonReady, err := jsonValue(value)
+	jsonReady, err := engine.JSONValue(value)
 	if err != nil {
 		return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
 	}
@@ -64,53 +67,17 @@ func As[T any](s *Snapshot, query string) (T, error) {
 	if err != nil {
 		return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
 	}
+	target := reflect.TypeFor[T]()
+	if bytes.Contains(encoded, []byte("null")) || bytes.IndexByte(encoded, '[') >= 0 && containsFixedArray(target, make(map[reflect.Type]bool)) {
+		if err := validateDecodeShape(encoded, target); err != nil {
+			return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
 	var out T
 	if err := decoder.Decode(&out); err != nil {
 		return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)
 	}
 	return out, nil
-}
-
-// jsonValue rewrites map[any]any nodes (YAML decoding artifacts) into
-// map[string]any so the value round-trips through encoding/json.
-func jsonValue(value any) (any, error) {
-	switch v := value.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			value, err := jsonValue(item)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = value
-		}
-		return out, nil
-	case map[any]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			name := fmt.Sprint(key)
-			if _, exists := out[name]; exists {
-				return nil, fmt.Errorf("duplicate map key after string normalization: %q", name)
-			}
-			value, err := jsonValue(item)
-			if err != nil {
-				return nil, err
-			}
-			out[name] = value
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			value, err := jsonValue(item)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = value
-		}
-		return out, nil
-	default:
-		return value, nil
-	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,18 +19,6 @@ func runForTest(stdout, stderr io.Writer, args []string) error {
 	return runWithDefaults(stdout, stderr, args, engine.DiscoveryDefaults{})
 }
 
-func seedAppCacheFile(t *testing.T, path string, data map[string]any) {
-	t.Helper()
-	data["cache_format_version"] = 1
-	raw, err := json.Marshal(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestRun_version(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
@@ -41,6 +30,24 @@ func TestRun_version(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRun_facterversionQueryHonorsEnvironmentWithoutDirectories(t *testing.T) {
+	t.Setenv("FACTS_FACTERVERSION", "native override")
+	t.Setenv("FACTER_FACTERVERSION", "compat override")
+	for _, queries := range [][]string{{"facterversion"}, {"facterversion", "os.name"}} {
+		var stdout, stderr bytes.Buffer
+		if err := runForTest(&stdout, &stderr, append([]string{"--no-cache", "--json"}, queries...)); err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["facterversion"] != "native override" {
+			t.Errorf("Run(%v) facterversion = %#v, want native override", queries, got["facterversion"])
+		}
 	}
 }
 
@@ -603,10 +610,139 @@ func TestRun_configTTLsUseFreshCachedFact(t *testing.T) {
 	}
 }
 
+func TestRun_structuredPrecedenceAndExactCachedJSON(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"z.json": `{"sample":{"number":1,"losing_key":true}}`,
+		"a.json": `{"sample":{"number":9007199254740993},"sample.private.label":"blocked"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(config, []byte(`facts : { ttls : [ {"sample" : "1 hour"} ] }`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defaults := engine.DiscoveryDefaults{CachePath: t.TempDir()}
+	for _, queries := range [][]string{nil, {"sample.number"}} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"--config", config, "--external-dir", dir, "--disable", "sample.private", "--json"}
+		if err := runWithDefaults(&stdout, &stderr, append(args, queries...), defaults); err != nil {
+			t.Fatal(err)
+		}
+		const want = "9007199254740993"
+		if len(queries) == 0 {
+			var tree map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &tree); err != nil {
+				t.Fatal(err)
+			}
+			var sample map[string]json.RawMessage
+			if err := json.Unmarshal(tree["sample"], &sample); err != nil {
+				t.Fatal(err)
+			}
+			if len(sample) != 1 || string(sample["number"]) != want || tree["sample.private.label"] != nil {
+				t.Errorf("full sample = %s, flat disabled fact = %s", tree["sample"], tree["sample.private.label"])
+			}
+		} else {
+			var selected map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &selected); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(selected["sample.number"]); got != want {
+				t.Errorf("warm query = %q, want %s", got, want)
+			}
+		}
+	}
+}
+
+func TestRun_indexedDisableAndConfigScoping(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "external [dev]")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "services.json"), []byte(`{"audit_services":[{"label":"hidden","keep":true},{"label":"masked"},{"label":"visible"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, "facts.conf")
+	content := fmt.Sprintf(`global : {
+  note : "Example no-external-facts : true"
+  external-dir : [%q]
+}
+other : { disable : [audit_services] }
+facts : { disable : ["audit_services.0.label", "audit_services.1"] }
+`, filepath.ToSlash(dir))
+	if err := os.WriteFile(config, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--config", config, "--no-cache", "--json", "audit_services", "audit_services.01"}
+	var stdout, stderr bytes.Buffer
+	if err := runForTest(&stdout, &stderr, args); err != nil {
+		t.Fatal(err)
+	}
+	var output map[string]json.RawMessage
+	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+		t.Fatal(err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal(output["audit_services"], &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 || items[0]["label"] != nil || items[1] != nil || items[2]["label"] != "visible" {
+		t.Errorf("array query = %#v", items)
+	}
+	if value := string(output["audit_services.01"]); value != "null" {
+		t.Errorf("masked alias = %s, want missing placeholder", value)
+	}
+}
+
+func TestRun_dottedQueriesUseTheVisibleMode(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"z.json": `{"inventory.branch.leaf":"flat"}`,
+		"a.json": `{"inventory":{"branch":{"leaf":"nested","peer":"retained"}}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const query = "inventory.branch.leaf"
+	for _, force := range []bool{false, true} {
+		base := []string{"--no-cache", "--json", "--external-dir", dir}
+		if force {
+			base = append(base, "--force-dot-resolution")
+		}
+		for _, names := range [][]string{nil, {query}, {query, "inventory.branch.peer"}} {
+			var stdout, stderr bytes.Buffer
+			if err := runForTest(&stdout, &stderr, append(base, names...)); err != nil {
+				t.Fatal(err)
+			}
+			var output map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+				t.Fatal(err)
+			}
+			got := output[query]
+			if force && len(names) == 0 {
+				got = output["inventory"].(map[string]any)["branch"].(map[string]any)["leaf"]
+			}
+			if got != "flat" {
+				t.Errorf("force=%t queries=%v got %v, want flat", force, names, got)
+			}
+			if len(names) == 2 {
+				peer := output["inventory.branch.peer"]
+				if force && peer != nil || !force && peer != "retained" {
+					t.Errorf("force=%t peer = %v, want the full tree's visible result", force, peer)
+				}
+			}
+		}
+	}
+}
+
 func TestRun_noCacheIgnoresFreshCachedFact(t *testing.T) {
 	dir := t.TempDir()
 	factPath := filepath.Join(dir, "site.txt")
-	if err := os.WriteFile(factPath, []byte("site_role=fresh\n"), 0o600); err != nil {
+	if err := os.WriteFile(factPath, []byte("site_role=from-cache\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(t.TempDir(), "facter.conf")
@@ -616,10 +752,20 @@ func TestRun_noCacheIgnoresFreshCachedFact(t *testing.T) {
 	}
 	cacheDir := t.TempDir()
 	defaults := engine.DiscoveryDefaults{CachePath: cacheDir}
-	seedAppCacheFile(t, filepath.Join(cacheDir, "site_role"), map[string]any{"site_role": "from-cache"})
+	args := []string{"--config", configPath, "--external-dir", dir, "site_role"}
 	var stdout, stderr bytes.Buffer
-
-	if err := runWithDefaults(&stdout, &stderr, []string{"--no-cache", "--config", configPath, "--external-dir", dir, "site_role"}, defaults); err != nil {
+	if err := runWithDefaults(&stdout, &stderr, args, defaults); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(factPath, []byte("site_role=fresh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if err := runWithDefaults(&stdout, &stderr, args, defaults); err != nil || stdout.String() != "from-cache\n" {
+		t.Fatalf("warm run = %q, %v, want cached value", stdout.String(), err)
+	}
+	stdout.Reset()
+	if err := runWithDefaults(&stdout, &stderr, append([]string{"--no-cache"}, args...), defaults); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := stdout.String(), "fresh\n"; got != want {

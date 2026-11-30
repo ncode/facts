@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,15 +59,46 @@ func disabledFingerprint(disabled map[string]bool) string {
 // the composition order does not affect the resolved output; it mirrors the
 // historical assembly order for reviewability.
 func buildCoreFacts(s *Session, disabled map[string]bool) []ResolvedFact {
-	build := newCoreFactBuild(s)
-	return resolveCoreFactDescriptors(build, disabled, coreFactDescriptors)
+	return buildPlannedCoreFacts(s, disabled, nil, nil)
 }
 
-func resolveCoreFactDescriptors(build *coreFactBuild, disabled map[string]bool, descriptors []coreFactDescriptor) []ResolvedFact {
+func coreQueryRoots(queries []string) map[string]bool {
+	if len(queries) == 0 {
+		return nil
+	}
+	roots := make(map[string]bool, len(queries))
+	for _, query := range queries {
+		root, _, _ := strings.Cut(strings.ToLower(query), ".")
+		if strings.Contains(query, "*") {
+			return nil
+		}
+		roots[root] = true
+	}
+	return roots
+}
+
+func buildPlannedCoreFacts(s *Session, disabled, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
+	build := newCoreFactBuild(s)
+	return resolveCoreFactDescriptors(build, disabled, coreFactDescriptors, roots, cached)
+}
+
+func resolveCoreFactDescriptors(build *coreFactBuild, disabled map[string]bool, descriptors []coreFactDescriptor, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
 	facts := make([]ResolvedFact, 0)
 	for _, descriptor := range descriptors {
+		if build.s.Context().Err() != nil {
+			break
+		}
+		if roots != nil && !slices.ContainsFunc(descriptor.emittedRoots, func(root string) bool { return roots[root] }) {
+			continue
+		}
 		if !descriptor.shouldRun(disabled) {
 			continue
+		}
+		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {
+			if value, ok := cached(descriptor.root); ok && value != nil {
+				facts = append(facts, ResolvedFact{Name: descriptor.root, Value: value, cacheHit: true})
+				continue
+			}
 		}
 		facts = append(facts, descriptor.assemble(build)...)
 	}
@@ -258,7 +290,7 @@ func formatByteNumber(number float64, original string) string {
 	return strconv.FormatFloat(number, 'f', -1, 64)
 }
 
-func memoryCapacity(used, total int) string {
+func memoryCapacity[T int | int64](used, total T) string {
 	if total <= 0 || used <= 0 {
 		return "0.00%"
 	}
@@ -278,19 +310,19 @@ type memorySwapFactValues struct {
 
 // memorySwapValues omits the whole swap subtree when there is no swap
 // (zero total bytes), matching Ruby Facter on every platform.
-func memorySwapValues(totalBytes, availableBytes int) memorySwapFactValues {
+func memorySwapValues[T int | int64](totalBytes, availableBytes T) memorySwapFactValues {
 	if totalBytes <= 0 {
 		return memorySwapFactValues{}
 	}
 	usedBytes := max(0, totalBytes-availableBytes)
 	return memorySwapFactValues{
 		available:      bytesToHumanReadable(availableBytes),
-		availableBytes: availableBytes,
+		availableBytes: integerFact(int64(availableBytes)),
 		capacity:       memoryCapacity(usedBytes, totalBytes),
 		total:          bytesToHumanReadable(totalBytes),
-		totalBytes:     totalBytes,
+		totalBytes:     integerFact(int64(totalBytes)),
 		used:           bytesToHumanReadable(usedBytes),
-		usedBytes:      usedBytes,
+		usedBytes:      integerFact(int64(usedBytes)),
 	}
 }
 
@@ -299,7 +331,7 @@ func memorySwapValues(totalBytes, availableBytes int) memorySwapFactValues {
 // unprivileged writer (used + available), so root-reserved blocks read the
 // same percentage df reports and a fully used mount (available == 0) reads
 // 100%, not 0%. An empty or unknown mount (used <= 0) reads 0%.
-func filesystemCapacity(used, available int) string {
+func filesystemCapacity(used, available int64) string {
 	if available <= 0 {
 		// No space available — full. Covers full read-only mounts and the
 		// zero-size special filesystems (/dev/pts, hugepages) that Facter
@@ -310,8 +342,8 @@ func filesystemCapacity(used, available int) string {
 	if used <= 0 {
 		return "0%"
 	}
-	total := used + available
-	percent := 100.0 * float64(used) / float64(total)
+	total := float64(used) + float64(available)
+	percent := 100.0 * float64(used) / total
 	return strconv.FormatFloat(percent, 'f', 2, 64) + "%"
 }
 

@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change complete-supported-platform-go-port. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: External fact parity
 The Go port SHALL support Ruby-compatible external fact loading for supported-platform operation, and SHALL centralize external-fact filesystem, environment, platform, and command execution behavior behind an explicit loader seam so CLI and library modes preserve their distinct error and source semantics without sentinel-driven control flow or package-global test hooks.
 
@@ -143,3 +145,177 @@ The Go port SHALL bound untrusted framework inputs and SHALL render machine form
 - **WHEN** platform statfs data reports block counts or block sizes whose product exceeds the Go `int` range
 - **THEN** mountpoint byte totals MUST clamp to the largest representable `int` before formatting facts
 
+### Requirement: Exact cached integer values
+
+Persistent cache reads SHALL preserve the exact mathematical value of JSON integer tokens in the signed and unsigned 64-bit ranges, including nested values and compatible versioned entries from earlier releases. Named entries whose origin cannot be established SHALL be treated as misses.
+
+#### Scenario: Warm cache matches cold output
+
+- **WHEN** an integer such as `9007199254740993` occurs in a cached fact
+- **THEN** cold and warm discovery MUST yield identical integer digits in CLI JSON and identical values through the corresponding typed library decode
+- **AND** signed minimum and unsigned maximum values MUST round-trip exactly
+
+### Requirement: Filename TTLs cache a complete external source
+
+With caching enabled, a configured filename TTL SHALL reuse all eligible facts from the selected external source while its cache entry is fresh. Source eligibility, precedence, and the current disabled set SHALL apply to hits and misses.
+
+When a fact has both a filename TTL and a named TTL, the filename TTL SHALL control the freshness of the value from that source. A zero filename TTL SHALL disable persistent caching for that source.
+
+#### Scenario: Repeated queries reuse one source evaluation
+
+- **WHEN** a data file or executable emits two fact names and callers query the first then the second within the file's TTL
+- **THEN** the second result MUST come from the first collection without re-reading file contents or rerunning the executable
+- **AND** the result MUST have the same source precedence as a fresh evaluation
+
+#### Scenario: Expiry and invalidation
+
+- **WHEN** the selected source has an expired, invalid, or incomplete entry
+- **THEN** discovery MUST evaluate it once and atomically replace the entry after successful collection
+- **AND** interrupted or failed collection MUST NOT publish partial source data as a fresh entry
+
+#### Scenario: Source identity and disable changes
+
+- **WHEN** eligible directories contain different sources with the same basename, or disable rules change between calls
+- **THEN** each source MUST contribute according to normal directory precedence and the current disable rules
+- **AND** a previously blocked value MUST become discoverable again when enabled, and disabling a file MUST suppress it even on a cache hit
+
+#### Scenario: Numeric type fidelity on filename hits
+
+- **WHEN** a filename-cached value contains an integral-valued float or a wide signed or unsigned integer
+- **THEN** warm discovery MUST preserve each normalized Go numeric type and its exact supported value at every nesting depth
+- **AND** entries from the earlier lossy format MUST be evaluated again through the source before a new entry is published
+
+#### Scenario: Filename and fact-name TTLs overlap
+
+- **WHEN** a filename entry expires while its facts also match a longer named TTL
+- **THEN** discovery MUST return the refreshed source values
+
+### Requirement: Configuration keys are recognized where they are defined
+
+Both configuration filenames SHALL use a shared parser for the documented subset. Supported keys SHALL be recognized only as keys at supported locations, including pinned compatibility placements. Quoted values, comments, and unsupported sections SHALL have no configuration effect.
+
+#### Scenario: A note contains configuration-like text
+
+- **WHEN** a quoted note mentions `no-external-facts` and an unrelated section contains `disable`
+- **THEN** eligible facts MUST remain discoverable unless a supported setting disables them
+- **AND** quoted paths with spaces or brackets MUST be read as complete values
+
+#### Scenario: Intentional compatibility placements are repeated
+
+- **WHEN** documented or compatibility-supported options occur multiple times
+- **THEN** discovery MUST preserve their existing combination and precedence rules, including repeated external directories and the native disable alias behavior
+
+### Requirement: Named cache group members have independent freshness
+
+Querying a missing, expired, or updated member SHALL preserve fresh siblings in the same group and SHALL preserve the siblings' original expiry times. A fact's configured cache group SHALL be selected deterministically using longest match, direct TTL over an equally specific group, and ascending group name among equally specific groups.
+
+#### Scenario: Alternate targeted queries in one cache group
+
+- **WHEN** separate discoveries query alternating members of the same group within each member's TTL
+- **THEN** every populated fresh member MUST remain reusable until its own expiry
+- **AND** concurrent successful writes for different members MUST leave both members readable
+
+#### Scenario: Two equally specific groups match a fact
+
+- **WHEN** a fact has two equally specific TTL groups or a direct TTL of the same specificity
+- **THEN** repeated discoveries MUST use the same winning TTL and group identity according to the defined precedence
+
+### Requirement: Machine formats preserve collection types and nested nulls
+
+YAML and HOCON output SHALL preserve the shape of resolved maps and arrays, including empty collections and actual null values inside them. YAML map keys SHALL round-trip as strings. Missing-query placeholders SHALL follow the established CLI format contract.
+
+#### Scenario: Empty collections remain distinct from null
+
+- **WHEN** a whole-tree or selected result contains an empty map and an empty list
+- **THEN** parsing the YAML or HOCON output MUST recover a map and a list respectively
+
+#### Scenario: Masked array elements retain their positions
+
+- **WHEN** indexed disable masks an element in an array with a kept sibling
+- **THEN** parsing either machine format MUST recover a null at the masked index and the sibling at its original index
+- **AND** an ordinary nested null MUST also parse as null
+
+#### Scenario: YAML map keys resemble other scalar types
+
+- **WHEN** a map contains a string key that a YAML consumer would otherwise interpret as a date, number, boolean, or null
+- **THEN** the key MUST parse as the original string
+
+### Requirement: Version queries honor external environment facts
+
+A single facterversion query SHALL honor the same external environment precedence as an ordinary discovery when external facts are enabled.
+
+#### Scenario: No default external directories
+
+- **WHEN** an enabled environment source supplies facterversion and the operator queries only that fact
+- **THEN** the value MUST agree with the same fact in a multi-query result
+
+### Requirement: External YAML has deterministic normalization and JSON representation
+
+YAML symbol normalization SHALL produce a deterministic mapping. When a literal key and symbol alias map to the same spelling, the literal key SHALL win. JSON output SHALL represent supported non-string YAML keys as strings and report collisions before emitting output.
+
+#### Scenario: A literal key and a symbol alias coexist
+
+- **WHEN** the YAML mapping contains phase and its symbol alias with different values
+- **THEN** repeated discovery MUST report the literal value
+
+#### Scenario: A mapping contains numeric keys
+
+- **WHEN** an accepted YAML fact includes string and numeric mapping keys
+- **THEN** full and scoped JSON output MUST render the mapping if the resulting keys are unique
+- **AND** colliding converted keys MUST produce a clear formatter error
+
+### Requirement: YAML scalar string values round-trip
+
+YAML output SHALL preserve exact string contents and scalar types when parsed.
+
+#### Scenario: A plain scalar would change the value
+
+- **WHEN** a fact contains a string with leading or trailing spaces or numeric-looking exponent notation
+- **THEN** the YAML value MUST parse as the original string
+
+### Requirement: Cache TTL uses consistent duration parsing
+
+Cache policy SHALL interpret supported duration units case-insensitively and reject out-of-range durations without wrapping.
+
+#### Scenario: Valid and invalid unit forms
+
+- **WHEN** operators configure equivalent uppercase and lowercase duration units alongside an invalid unit
+- **THEN** the valid forms MUST produce the same freshness rule and the invalid unit MUST produce no rule
+
+### Requirement: Structured output and queries handle mixed maps predictably
+
+YAML and HOCON SHALL render supported mixed YAML mappings as structured maps with string keys. JSON, YAML, and HOCON SHALL reject colliding normalized keys before emitting output. Dotted lookup SHALL prefer an exact string key and SHALL report an ambiguous non-string alias as missing.
+
+#### Scenario: Render a mixed mapping
+
+- **WHEN** an external YAML map contains a string key and a numeric key with distinct string spellings
+- **THEN** JSON, YAML, and HOCON output MUST represent both entries as members of the mapping
+
+#### Scenario: Normalize colliding map keys
+
+- **WHEN** two distinct scalar keys have the same string spelling
+- **THEN** machine-format requests for the mapping MUST fail without output
+- **AND** a query using that spelling MUST report a missing fact unless an exact string key exists
+
+### Requirement: HOCON strings survive parsing
+
+HOCON output SHALL preserve string values that resemble booleans, null, or numbers and SHALL use HOCON-compatible string escaping.
+
+#### Scenario: Render a string that looks like another type
+
+- **WHEN** a selected fact contains a string such as true, null, or 123
+- **THEN** a HOCON parser MUST recover the original string
+
+### Requirement: Machine output preserves reserved keys and native scalars
+
+HOCON SHALL encode a literal include object key as a quoted key. YAML SHALL emit float values and time values using spellings that decode to their corresponding scalar types, including integral floats, infinities, NaN and signed zero.
+
+#### Scenario: A fact contains an include field
+
+- **WHEN** a selected object or a nested object in a sequence contains a literal include key
+- **THEN** the emitted HOCON can be parsed with that field intact
+
+#### Scenario: An external YAML object is emitted
+
+- **WHEN** its native values include an integral float, infinity, NaN and a timestamp
+- **THEN** a YAML parser recovers floats and the same timestamp value while numeric-looking text remains text

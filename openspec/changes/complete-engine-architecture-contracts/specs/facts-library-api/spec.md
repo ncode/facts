@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Immutable engine with explicit snapshot discovery
-An Engine SHALL be immutable after construction, with all fact registrations and configuration fixed at `New`. Resolution SHALL happen only through `Discover(ctx)`, which returns an immutable Snapshot of the canonical tree. The library SHALL hold no package-global mutable state, SHALL capture ambient system-following defaults in an invocation-local value, and SHALL keep Engines and Snapshots safe for concurrent use.
+An Engine SHALL be immutable after construction, with all fact registrations and configuration fixed at `New`. Resolution SHALL happen only through `Discover(ctx)`, which returns an immutable Snapshot of the canonical tree. Each Engine SHALL isolate discovery values, configuration and mutable discovery state, SHALL capture ambient system-following defaults in an invocation-local value, and SHALL keep Engines and Snapshots safe for concurrent use. A process-wide host probe limit SHALL track only outstanding work and SHALL NOT retain engine configuration, fact values, or results.
 
 #### Scenario: Discovery honors context cancellation
 - **WHEN** the context passed to `Discover` is cancelled or exceeds its deadline while resolvers (including command execution and cloud-metadata requests) are running
