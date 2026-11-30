@@ -3,6 +3,7 @@ package engine
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +112,27 @@ func TestCoreScopeLiteralAndRootedWildcardSkipUnrelatedProbes(t *testing.T) {
 			}
 			if hostReadFileMatching(host, "/var/lib/dpkg/status") {
 				t.Fatal("unrelated package inventory")
+			}
+		})
+	}
+}
+
+func TestWindowsScopedInventorySelectsOnlyContributingProbes(t *testing.T) {
+	for _, tc := range []struct{ query, unrelated string }{
+		{"packages.registry", "Get-AppxPackage"}, {"packages.appx.0.name", "Get-ItemProperty"},
+		{"dmi.manufacturer", "computersystemproduct"}, {"dmi.product.uuid", "bios"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			s, h := scopedCoreFixture(t)
+			h.platform = "windows"
+			buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{tc.query}), nil)
+			if len(h.runCalls) == 0 {
+				t.Fatal("requested probe was skipped")
+			}
+			for _, c := range h.runCalls {
+				if strings.Contains(strings.ToLower(strings.Join(c.args, " ")), strings.ToLower(tc.unrelated)) {
+					t.Errorf("ran unrelated probe for %s", tc.query)
+				}
 			}
 		})
 	}

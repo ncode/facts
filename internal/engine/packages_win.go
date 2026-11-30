@@ -31,7 +31,10 @@ const registryPackagesScript = `[Console]::OutputEncoding=[Text.Encoding]::UTF8;
 // or arm64 — for the native view, x86 for WOW6432Node) and product_code is set
 // only when the subkey name is an MSI product GUID.
 func registryPackages(run commandRunner) []any {
-	out := run("powershell", "-NoProfile", "-NonInteractive", "-Command", registryPackagesScript)
+	return parseRegistryPackages(runWindowsScript(run, registryPackagesScript))
+}
+
+func parseRegistryPackages(out string) []any {
 	var records []any
 	for line := range strings.Lines(out) {
 		fields := strings.SplitN(strings.TrimRight(line, "\r\n"), "\x1f", 5)
@@ -70,7 +73,10 @@ const appxPackagesScript = `[Console]::OutputEncoding=[Text.Encoding]::UTF8;` +
 // package name, version, and (lowercased) architecture; duplicates across the
 // provisioned and collector-context views are collapsed.
 func appxPackages(run commandRunner) []any {
-	out := run("powershell", "-NoProfile", "-NonInteractive", "-Command", appxPackagesScript)
+	return parseAppxPackages(runWindowsScript(run, appxPackagesScript))
+}
+
+func parseAppxPackages(out string) []any {
 	seen := map[string]bool{}
 	var records []any
 	for line := range strings.Lines(out) {

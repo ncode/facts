@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -31,6 +32,13 @@ type coreFactBuild struct {
 
 func (b *coreFactBuild) onlyPath(path string) bool {
 	return len(b.paths) != 0 && !slices.ContainsFunc(b.paths, func(q string) bool { return q != path })
+}
+
+// requestsPath includes both a requested parent and a requested descendant.
+func requestsPath(paths []string, field string) bool {
+	return len(paths) == 0 || slices.ContainsFunc(paths, func(q string) bool {
+		return strings.Contains(q, "*") || factHierarchyCovers(q, field) || factHierarchyCovers(field, q)
+	})
 }
 
 var coreFactDescriptors = []coreFactDescriptor{
@@ -116,7 +124,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 	{
 		root:         "dmi",
 		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return dmiCoreFacts(b.s) },
+		assemble:     func(b *coreFactBuild) []ResolvedFact { return dmiCoreFacts(b.s, b.paths...) },
 		emittedRoots: []string{"dmi"},
 	},
 	{
@@ -178,7 +186,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 		group:        "packages",
 		groupOrder:   4,
 		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return packagesCoreFacts(b.s) },
+		assemble:     func(b *coreFactBuild) []ResolvedFact { return packagesCoreFacts(b.s, b.paths...) },
 		emittedRoots: []string{"packages"},
 	},
 	{

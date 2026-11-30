@@ -2238,3 +2238,22 @@ func TestScopedHostIdentityPreservesOperatorSiblings(t *testing.T) {
 		t.Fatalf("unexpected query output %v", values)
 	}
 }
+
+func TestScopedWindowsInventoryHandlesExternalSource(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"packages":{"registry":[{"name":"fixture"}]},"dmi":{"product":{"uuid":"fixture-id"}}}`)
+	if err := os.WriteFile(filepath.Join(dir, "inventory.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runForTest(&out, io.Discard, []string{"--json", "--no-cache", "--external-dir", dir, "packages.registry.0.name", "dmi.product.uuid"}); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["packages.registry.0.name"] != "fixture" || got["dmi.product.uuid"] != "fixture-id" {
+		t.Fatal("lost an external inventory override")
+	}
+}

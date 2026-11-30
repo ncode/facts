@@ -383,16 +383,35 @@ type windowsDMI struct {
 	ProductUUID  string
 }
 
-func currentWindowsDMI(s *Session) windowsDMI {
+func currentWindowsDMI(s *Session, paths ...string) windowsDMI {
 	if s.goos() != "windows" {
 		return windowsDMI{}
 	}
-	bios := parseWindowsWMIValues(windowsWMIOutput(s.commandOutput, "bios", "Manufacturer,SerialNumber"))
-	product := parseWindowsWMIValues(windowsWMIOutput(s.commandOutput, "computersystemproduct", "Name,UUID"))
-	if len(bios) == 0 {
+	wantBIOS := requestsPath(paths, "dmi.manufacturer") || requestsPath(paths, "dmi.product.serial_number")
+	wantProduct := requestsPath(paths, "dmi.product.name") || requestsPath(paths, "dmi.product.uuid")
+	const biosProps, productProps = "Manufacturer,SerialNumber", "Name,UUID"
+	var biosOutput, productOutput string
+	if wantBIOS {
+		biosOutput = s.commandOutput("wmic", "bios", "get", biosProps, "/value")
+	}
+	if wantProduct {
+		productOutput = s.commandOutput("wmic", "computersystemproduct", "get", productProps, "/value")
+	}
+	needBIOS := wantBIOS && !strings.Contains(biosOutput, "=")
+	needProduct := wantProduct && !strings.Contains(productOutput, "=")
+	switch {
+	case needBIOS && needProduct:
+		biosOutput, productOutput = windowsScriptPair(s.commandOutput, windowsCIMScript(wmicAliasClasses["bios"], biosProps), windowsCIMScript(wmicAliasClasses["computersystemproduct"], productProps))
+	case needBIOS:
+		biosOutput = runWindowsScript(s.commandOutput, windowsCIMScript(wmicAliasClasses["bios"], biosProps))
+	case needProduct:
+		productOutput = runWindowsScript(s.commandOutput, windowsCIMScript(wmicAliasClasses["computersystemproduct"], productProps))
+	}
+	bios, product := parseWindowsWMIValues(biosOutput), parseWindowsWMIValues(productOutput)
+	if wantBIOS && len(bios) == 0 {
 		s.logr().Debug("WMI query returned no results for Win32_BIOS with values Manufacturer and SerialNumber.")
 	}
-	if len(product) == 0 {
+	if wantProduct && len(product) == 0 {
 		s.logr().Debug("WMI query returned no results for Win32_ComputerSystemProduct with values Name and UUID.")
 	}
 	return windowsDMI{
@@ -474,11 +493,11 @@ func macOSDMIFacts(model string) []ResolvedFact {
 // dmiCoreFacts assembles the dmi category facts (the /sys/class/dmi bios/board/
 // chassis/product facts plus the platform-specific FreeBSD, OpenBSD, NetBSD,
 // illumos, Windows, and macOS DMI facts) for the current host.
-func dmiCoreFacts(s *Session) []ResolvedFact {
+func dmiCoreFacts(s *Session, paths ...string) []ResolvedFact {
 	dmi := s.cachedDMI()
 	facts := dmiFacts(dmi)
 	facts = append(facts, macOSDMIFacts(s.cachedMacOSModel())...)
-	facts = append(facts, windowsDMIFacts(currentWindowsDMI(s))...)
+	facts = append(facts, windowsDMIFacts(currentWindowsDMI(s, paths...))...)
 	facts = append(facts, currentFreeBSDDMIFacts(s)...)
 	facts = append(facts, currentDragonFlyDMIFacts(s)...)
 	facts = append(facts, currentOpenBSDDMIFacts(s)...)

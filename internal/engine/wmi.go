@@ -25,7 +25,7 @@ func windowsWMIOutput(run commandRunner, alias, props string) string {
 	if class == "" {
 		return ""
 	}
-	return run("powershell", "-NoProfile", "-NonInteractive", "-Command", windowsCIMScript(class, props))
+	return runWindowsScript(run, windowsCIMScript(class, props))
 }
 
 // windowsCIMScript builds a PowerShell script that prints Property=Value
@@ -44,4 +44,26 @@ func windowsCIMScript(class, props string) string {
 		" elseif ($v -is [array]) { $v = '{' + (($v | ForEach-Object { '\"' + $_ + '\"' }) -join ',') + '}' };" +
 		" Write-Output ($p + '=' + $v) };" +
 		" Write-Output '' }"
+}
+
+func runWindowsScript(run commandRunner, script string) string {
+	return run("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+}
+
+// The separator occupies its own line. Each script runs in a separate scope
+// so a missing provider can still leave the other result available.
+func windowsScriptPair(run commandRunner, first, second string) (string, string) {
+	const separator = "FACTS_SECTION_BOUNDARY"
+	wrap := func(script string) string {
+		return "& {" + strings.TrimSuffix(script, ";exit 0") + "};"
+	}
+	batch := wrap(first) + "Write-Output '" + separator + "';" + wrap(second) + "exit 0"
+	output := runWindowsScript(run, batch)
+	left, right, ok := strings.Cut("\n"+strings.ReplaceAll(output, "\r\n", "\n")+"\n", "\n"+separator+"\n")
+	if ok && !strings.Contains("\n"+right, "\n"+separator+"\n") {
+		return strings.TrimPrefix(left, "\n"), strings.TrimSuffix(right, "\n")
+	}
+	// A failed or timed-out process loses stdout. Retry independently so a
+	// failed source cannot hide its responsive sibling.
+	return runWindowsScript(run, first), runWindowsScript(run, second)
 }
