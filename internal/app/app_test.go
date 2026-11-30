@@ -2220,3 +2220,21 @@ func BenchmarkRunLegacySingleFact(b *testing.B) {
 		}
 	}
 }
+
+func TestScopedHostIdentityPreservesOperatorSiblings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "identity.json"), []byte(`{"os":{"name":"custom os"},"networking":{"hostname":"custom host"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runForTest(&out, io.Discard, []string{"--json", "--no-cache", "--external-dir", dir, "os.name", "networking.hostname"}); err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]string
+	if err := json.Unmarshal(out.Bytes(), &values); err != nil {
+		t.Fatal(err)
+	}
+	if values["os.name"] != "custom os" || values["networking.hostname"] != "custom host" {
+		t.Fatalf("unexpected query output %v", values)
+	}
+}

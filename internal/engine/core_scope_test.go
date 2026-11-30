@@ -95,3 +95,23 @@ func BenchmarkCoreDiscoveryScope(b *testing.B) {
 		})
 	}
 }
+
+func TestCoreScopeLiteralAndRootedWildcardSkipUnrelatedProbes(t *testing.T) {
+	for _, tc := range []struct{ platform, query string }{
+		{"darwin", "os.name"}, {"linux", "networking.hostname"}, {"darwin", "networking.hostname"}, {"linux", "os.*"},
+	} {
+		t.Run(tc.platform+"/"+tc.query, func(t *testing.T) {
+			s, host := scopedCoreFixture(t)
+			host.platform = tc.platform
+			buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{tc.query}), nil)
+			for _, call := range host.runCalls {
+				if call.name == "system_profiler" || call.name == "dhcpcd" || call.name == "ipconfig" || call.name == "virt-what" {
+					t.Errorf("unrelated command %q", call.name)
+				}
+			}
+			if hostReadFileMatching(host, "/var/lib/dpkg/status") {
+				t.Fatal("unrelated package inventory")
+			}
+		})
+	}
+}

@@ -34,6 +34,8 @@
 
 ### Changed
 
+- Eligible CLI identity queries skip unrelated system and network probes. Wildcards under a known root limit core discovery to the categories that supply that root.
+
 - Replacing many independent structured facts avoids repeatedly scanning unrelated paths.
 
 - Large groups of dotted facts reuse tree branches during assembly, reducing
