@@ -34,24 +34,30 @@ func newMetadataHTTPClient(timeout time.Duration) *http.Client {
 // contract requires). respHeader is returned so callers can enforce a required
 // response header (GCE's Metadata-Flavor echo); it is nil when ok is false.
 func fetchMetadata(ctx context.Context, client *http.Client, method, url string, headers map[string]string) (string, http.Header, bool) {
+	body, header, status := fetchMetadataStatus(ctx, client, method, url, headers)
+	return body, header, status == http.StatusOK
+}
+
+// A zero status represents an incomplete exchange, including a body read failure.
+func fetchMetadataStatus(ctx context.Context, client *http.Client, method, url string, headers map[string]string) (string, http.Header, int) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
-		return "", nil, false
+		return "", nil, 0
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", nil, false
+		return "", nil, 0
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", nil, false
+		return "", nil, resp.StatusCode
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, metadataMaxBodyBytes))
 	if err != nil {
-		return "", nil, false
+		return "", nil, 0
 	}
-	return string(data), resp.Header, true
+	return string(data), resp.Header, resp.StatusCode
 }

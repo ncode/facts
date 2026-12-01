@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 	root := make(factBranch, len(facts))
 	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
+	var rankedNames []string
 	winners := factWinnerIndexes(facts)
 	displaced := make(map[string]bool)
 	for i, fact := range facts {
@@ -123,9 +125,20 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			}
 		}
 		if assembled {
-			for name := range pathRanks {
-				if strings.HasPrefix(name, fact.Name+".") {
+			// Winners bound every explicit rank and every implicit ancestor.
+			// Build the prefix index only if a parent actually displaces children.
+			if rankedNames == nil {
+				rankedNames = slices.Sorted(maps.Keys(winners))
+			}
+			prefix := fact.Name + "."
+			start, _ := slices.BinarySearch(rankedNames, prefix)
+			for _, name := range rankedNames[start:] {
+				if !strings.HasPrefix(name, prefix) {
+					break
+				}
+				for len(name) >= len(prefix) {
 					delete(pathRanks, name)
+					name = name[:strings.LastIndexByte(name, '.')]
 				}
 			}
 		}

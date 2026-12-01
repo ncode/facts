@@ -129,3 +129,32 @@ func TestAs_preservesAddressableRowMarshaler(t *testing.T) {
 		t.Errorf("decoded rows = %#v, %v", got, err)
 	}
 }
+
+type countingRow map[string]int
+
+func (row countingRow) MarshalJSON() ([]byte, error) {
+	row["calls"]++
+	return json.Marshal(row["calls"])
+}
+
+func TestAs_keepsMixedRowMarshalingIsolated(t *testing.T) {
+	eng, err := New(WithFact("rows", func(context.Context) (any, error) {
+		return []map[string]any{{"plain": 7}, {"mixed": map[any]any{1: countingRow{}}}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "rows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, err := As[[]struct {
+			Plain int
+			Mixed map[string]int
+		}](snap, "rows")
+		if err != nil || len(got) != 2 || got[0].Plain != 7 || got[1].Mixed["1"] != 1 {
+			t.Fatalf("decoded mixed rows = %#v, %v", got, err)
+		}
+	}
+}

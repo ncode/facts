@@ -2,6 +2,7 @@ package engine
 
 import (
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -278,5 +279,48 @@ func TestWinPackagesScripts_delimiters(t *testing.T) {
 	}
 	if strings.Contains(appxPackagesScript, "$([char]31)") {
 		t.Fatalf("appx script must keep the '|' delimiter:\n%s", appxPackagesScript)
+	}
+}
+
+func TestWindowsScriptPairKeepsSourceBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, out, left, right string
+		calls                  int
+	}{
+		{"both", "first\r\nFACTS_SECTION_BOUNDARY\r\nsecond\r\n", "first", "second\n", 1},
+		{"empty first", "FACTS_SECTION_BOUNDARY\r\nsecond\r\n", "", "second\n", 1},
+		{"empty second", "first\r\nFACTS_SECTION_BOUNDARY\r\n", "first", "", 1},
+		{"failed batch", "", "left-only", "", 3},
+		{"ambiguous marker", "first\nFACTS_SECTION_BOUNDARY\nFACTS_SECTION_BOUNDARY\n", "left-only", "", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			run := func(_ string, args ...string) string {
+				calls++
+				switch args[len(args)-1] {
+				case "first":
+					return "left-only"
+				case "second":
+					return ""
+				default:
+					return tc.out
+				}
+			}
+			a, b := windowsScriptPair(run, "first", "second")
+			if a != tc.left || b != tc.right || calls != tc.calls {
+				t.Fatalf("pair = %q, %q in %d calls", a, b, calls)
+			}
+		})
+	}
+}
+
+func TestWindowsScriptPairContinuesAfterMissingCommand(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows PowerShell")
+	}
+	s := NewSessionContext(t.Context())
+	a, b := windowsScriptPair(s.commandOutput, "$ErrorActionPreference='SilentlyContinue'; Get-FactsNonexistentFixtureCmdlet; Write-Output 'available';exit 0", "Write-Output 'sibling';exit 0")
+	if strings.TrimSpace(a) != "available" || strings.TrimSpace(b) != "sibling" {
+		t.Fatal("missing cmdlet suppressed available output")
 	}
 }

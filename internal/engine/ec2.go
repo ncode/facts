@@ -23,6 +23,7 @@ type ec2Client struct {
 	httpClient *http.Client
 	token      string
 	tokenUntil time.Time
+	skipToken  bool
 	tokenTTL   time.Duration
 	now        func() time.Time
 }
@@ -193,15 +194,32 @@ func (ec *ec2Client) get(ctx context.Context, path string) (string, bool) {
 }
 
 func (ec *ec2Client) getRaw(ctx context.Context, path string) (string, bool) {
-	var headers map[string]string
-	if token := ec.v2Token(ctx); token != "" {
-		headers = map[string]string{"X-aws-ec2-metadata-token": token}
+	get := func(token string) (string, int) {
+		if ctx.Err() != nil {
+			return "", 0
+		}
+		var headers map[string]string
+		if token != "" {
+			headers = map[string]string{"X-aws-ec2-metadata-token": token}
+		}
+		body, _, status := fetchMetadataStatus(ctx, ec.httpClient, http.MethodGet, ec.baseURL+"/"+path, headers)
+		return body, status
 	}
-	body, _, ok := fetchMetadata(ctx, ec.httpClient, http.MethodGet, ec.baseURL+"/"+path, headers)
-	return body, ok
+	body, status := get(ec.v2Token(ctx))
+	if status == http.StatusUnauthorized && ctx.Err() == nil {
+		// The endpoint may have recovered or invalidated a cached token.
+		ec.skipToken, ec.token = false, ""
+		if token := ec.v2Token(ctx); token != "" {
+			body, status = get(token)
+		}
+	}
+	return body, status == http.StatusOK
 }
 
 func (ec *ec2Client) v2Token(ctx context.Context) string {
+	if ec.skipToken || ctx.Err() != nil {
+		return ""
+	}
 	now := time.Now
 	if ec.now != nil {
 		now = ec.now
@@ -213,10 +231,14 @@ func (ec *ec2Client) v2Token(ctx context.Context) string {
 	if ec.token != "" && now().Before(ec.tokenUntil) {
 		return ec.token
 	}
-	body, _, ok := fetchMetadata(ctx, ec.httpClient, http.MethodPut, ec.baseURL+"/api/token", map[string]string{
+	body, _, status := fetchMetadataStatus(ctx, ec.httpClient, http.MethodPut, ec.baseURL+"/api/token", map[string]string{
 		"X-aws-ec2-metadata-token-ttl-seconds": strconv.FormatInt(int64(ttl/time.Second), 10),
 	})
-	if !ok {
+	if status != http.StatusOK {
+		switch status {
+		case 0, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed:
+			ec.skipToken = ctx.Err() == nil
+		}
 		return ""
 	}
 	ec.token = strings.TrimSpace(body)

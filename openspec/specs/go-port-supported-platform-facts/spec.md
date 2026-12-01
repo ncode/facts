@@ -673,3 +673,41 @@ Discovery SHALL omit `os.release` when its uname probe produces an empty result 
 
 - **WHEN** the release probe returns empty output
 - **THEN** the discovered tree contains no `os.release` field
+
+### Requirement: Selective and batched Windows inventory
+
+Windows inventory SHALL avoid unrelated package sources and DMI classes for eligible leaf queries and reduce redundant PowerShell launches for complete inventory while preserving results from responsive sources.
+
+#### Scenario: One package source
+
+- **WHEN** only registry or AppX output is requested
+- **THEN** the other package source is skipped and the requested records retain their normal order and shape
+
+#### Scenario: One DMI class
+
+- **WHEN** the requested field is supplied by one WMI class
+- **THEN** the other class is skipped
+
+#### Scenario: Complete or partial inventory
+
+- **WHEN** full output is requested and a component is absent or fails
+- **THEN** usable sources and fields are preserved and unavailable values follow existing omission rules
+
+### Requirement: Discovery-local metadata negotiation
+
+Metadata retrieval SHALL reuse a failed token negotiation within a discovery when fallback is possible, permit recovery when authentication is required, and retry negotiation in a fresh discovery.
+
+#### Scenario: Unreachable endpoint
+
+- **WHEN** metadata and user data are collected in the same discovery with an unreachable token endpoint
+- **THEN** duplicate unsuccessful negotiation is avoided
+
+#### Scenario: Fallback and recovery
+
+- **WHEN** the metadata service supports unauthenticated reads or subsequently requires a token
+- **THEN** available facts remain retrievable under the supported protocol
+
+#### Scenario: Fresh discovery
+
+- **WHEN** the endpoint recovers between discovery calls
+- **THEN** the next discovery negotiates normally
