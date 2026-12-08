@@ -36,6 +36,7 @@ func TestMountCapacity_preservesIdentityAndContinuesAfterTimeout(t *testing.T) {
 		}
 		s := NewSessionContext(t.Context())
 		s.host = host
+		s.mountProbes = new(mountProbePool)
 		mounts := rootMountpoint(s)
 		if got := mounts["/offline"].(map[string]any); got["device"] != "remote" || got["size_bytes"] != nil || got["capacity"] != nil {
 			t.Errorf("unavailable mount = %#v", got)
@@ -66,6 +67,7 @@ func TestMountCapacity_keepsCollectedFactsOnCancellation(t *testing.T) {
 		}
 		s := NewSessionContext(ctx)
 		s.host = host
+		s.mountProbes = new(mountProbePool)
 		tree := Collection(buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{"mountpoints"}), nil))
 		mounts := tree["mountpoints"].(map[string]any)
 		if ctx.Err() != context.Canceled ||
@@ -169,15 +171,18 @@ func TestMountCapacity_sharesPendingProbeAcrossDiscoveries(t *testing.T) {
 			}
 			return mountStat{SizeBytes: 4096}, true
 		}}
+		var pool mountProbePool
 		for range 3 {
 			s := NewSessionContext(t.Context())
 			s.host = host
+			s.mountProbes = &pool
 			if _, ok := s.statMountpoint("/offline"); ok {
 				t.Fatal("stalled mount returned capacity")
 			}
 		}
 		s := NewSessionContext(t.Context())
 		s.host = host
+		s.mountProbes = &pool
 		if stats, ok := s.statMountpoint("/healthy"); !ok || stats.SizeBytes != 4096 {
 			t.Error("stalled mount prevented healthy capacity discovery")
 		}
@@ -194,4 +199,33 @@ func TestMountCapacity_sharesPendingProbeAcrossDiscoveries(t *testing.T) {
 			t.Errorf("calls after recovery = %d, want two", calls)
 		}
 	})
+}
+
+type partialMountHost struct{ stalledMountHost }
+
+func (*partialMountHost) cachedMountpointStats() map[string]mountStat {
+	return map[string]mountStat{"/cached": {SizeBytes: 2048}}
+}
+
+func TestMountCapacity_fillsMissingBulkEntry(t *testing.T) {
+	host := &partialMountHost{stalledMountHost{
+		fakeHostOS: fakeHostOS{platform: "darwin", runOutputs: map[string]string{
+			fakeRunKey("mount"): "/dev/a on /cached (apfs, local)\n/dev/b on /new (apfs, local)\n",
+		}},
+		probe: func(path string) (mountStat, bool) {
+			if path != "/new" {
+				t.Errorf("unexpected per-mount probe for %s", path)
+			}
+			return mountStat{SizeBytes: 4096}, true
+		},
+	}}
+	s := NewSessionContext(t.Context())
+	s.host = host
+	mounts := rootMountpoint(s)
+	for path, size := range map[string]int{"/cached": 2048, "/new": 4096} {
+		m, ok := mounts[path].(map[string]any)
+		if !ok || m["size_bytes"] != size {
+			t.Errorf("mount %s = %#v, want %d bytes", path, m, size)
+		}
+	}
 }

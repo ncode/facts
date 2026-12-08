@@ -74,3 +74,58 @@ func BenchmarkCollectionDottedSiblings(b *testing.B) {
 		})
 	}
 }
+
+func TestCollection_keepsHigherRankedAncestorField(t *testing.T) {
+	facts := []ResolvedFact{
+		{Name: "root", Value: map[string]any{"field": "external"}, Type: "external"},
+		{Name: "root.field", Value: "registered", Type: "custom"},
+		{Name: "root.sibling", Value: "kept", Type: "custom"},
+	}
+	want := map[string]any{"field": "external", "sibling": "kept"}
+	if got := Collection(facts)["root"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("root = %#v, want %#v", got, want)
+	}
+}
+
+func TestPruneDottedValue_masksNamedMixedRow(t *testing.T) {
+	type row map[any]string
+	got, changed := pruneDottedValue(row{1: "hidden", "field": "visible"}, []string{"1"})
+	if !changed || !reflect.DeepEqual(got, map[any]any{"field": "visible"}) {
+		t.Fatalf("masked row = %#v, changed = %v", got, changed)
+	}
+}
+
+func BenchmarkCollectionParentReplacements(b *testing.B) {
+	for _, count := range []int{512, 2048, 4096} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			facts := []ResolvedFact{{Name: "inventory", Value: map[string]any{}}}
+			for i := range count {
+				facts = append(facts, ResolvedFact{Name: "inventory.node" + strconv.Itoa(i) + ".field", Value: "old", Type: "custom"})
+			}
+			for i := range count {
+				facts = append(facts, ResolvedFact{Name: "inventory.node" + strconv.Itoa(i), Value: "new", Type: "external"})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := Collection(facts)["inventory"].(map[string]any); len(got) != count || got["node0"] != "new" {
+					b.Fatal("missing replacement")
+				}
+			}
+		})
+	}
+}
+
+func TestCollectionReplacesSubtreeAndKeepsSibling(t *testing.T) {
+	facts := []ResolvedFact{
+		{Name: "items", Value: map[string]any{}},
+		{Name: "items.a.old.leaf", Value: "old", Type: "custom"},
+		{Name: "items.ab.keep", Value: "sibling", Type: "external"},
+		{Name: "items.a", Value: map[string]any{"old": map[string]any{"owned": "winner"}}, Type: "external"},
+		{Name: "items.a.old.owned", Value: "ignored", Type: "custom"},
+		{Name: "items.a.old.extra", Value: "new", Type: "custom"},
+	}
+	want := map[string]any{"a": map[string]any{"old": map[string]any{"owned": "winner", "extra": "new"}}, "ab": map[string]any{"keep": "sibling"}}
+	if got := Collection(facts)["items"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("collection = %#v, want %#v", got, want)
+	}
+}

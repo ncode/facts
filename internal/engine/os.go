@@ -108,24 +108,6 @@ func architectureName(goos, machine string) string {
 	return machine
 }
 
-func windowsHardwareArchitecture(processor string, level int) (string, string) {
-	switch strings.ToUpper(strings.TrimSpace(processor)) {
-	case "AMD64":
-		return "x86_64", "x64"
-	case "ARM", "ARM64":
-		return "arm", "arm"
-	case "IA64":
-		return "ia64", "ia64"
-	case "INTEL", "386":
-		if level > 0 && level < 5 {
-			return "i" + strconv.Itoa(level) + "86", "x86"
-		}
-		return "i686", "x86"
-	default:
-		return "unknown", "unknown"
-	}
-}
-
 func windowsHardwareFromGoArch(goarch string) string {
 	switch goarch {
 	case "amd64":
@@ -235,11 +217,7 @@ func currentOSRelease(s *Session) any {
 		if versions.InstalledUserland != "" {
 			return parseFreeBSDOSRelease(versions.InstalledUserland)
 		}
-	case "openbsd":
-		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
-	case "netbsd":
-		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
-	case "dragonfly":
+	case "openbsd", "netbsd", "dragonfly":
 		return parseOpenBSDOSRelease(s.commandOutput("uname", "-r"))
 	case "illumos":
 		if release := parseIllumosRelease(readFileString("/etc/release", s.readFile)).Release; len(release) > 0 {
@@ -263,22 +241,6 @@ type windowsOSVersionInfo struct {
 	ProductType string
 	Version     string
 	MajorMinor  string
-}
-
-type windowsOSDescription struct {
-	ConsumerRelease bool
-	Description     string
-}
-
-func currentWindowsOSDescription(input string) *windowsOSDescription {
-	info := parseWindowsOSVersionInfo(input)
-	if info.ProductType == "" && info.Description == "" {
-		return nil
-	}
-	return &windowsOSDescription{
-		ConsumerRelease: info.ProductType == "1",
-		Description:     info.Description,
-	}
 }
 
 // currentWindowsKernel returns the Windows kernel name, release, and version
@@ -630,7 +592,7 @@ func parseFreeBSDOSRelease(installedUserland string) map[string]any {
 	return release
 }
 
-func parseOpenBSDOSRelease(output string) map[string]any {
+func parseOpenBSDOSRelease(output string) any {
 	full := strings.TrimSpace(output)
 	if full == "" {
 		return nil
@@ -672,7 +634,7 @@ func parseIllumosRelease(input string) illumosRelease {
 	return info
 }
 
-func parseDarwinOSRelease(output string) map[string]any {
+func parseDarwinOSRelease(output string) any {
 	full := strings.TrimSpace(output)
 	if full == "" {
 		return nil

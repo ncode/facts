@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,6 +69,7 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 	root := make(factBranch, len(facts))
 	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
+	var rankedNames []string
 	winners := factWinnerIndexes(facts)
 	displaced := make(map[string]bool)
 	for i, fact := range facts {
@@ -94,17 +96,20 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 		}
 		previousRank, assembled := pathRanks[fact.Name]
 		replaceRoot := len(parts) == 1 && rank > previousRank.highest
-		_, stringMap := fact.Value.(map[string]any)
-		_, mixedMap := fact.Value.(map[any]any)
-		replaceNested := (stringMap || mixedMap) && rank > previousRank.highest
-		if replaceNested {
+		replaceNested := len(parts) > 1 && rank > previousRank.highest
+		if len(parts) > 1 && (replaceNested || rank < pathRanks[parts[0]].highest) {
 			// An explicit ancestor supplies any child that has not been
 			// independently inserted. A sibling's rank does not own it.
 			_, ownerRank, _ := factHierarchyMatch(fact.Name, func(path string) (int, bool) {
 				rank := pathRanks[path]
 				return rank.origin, rank.explicit
 			})
-			replaceNested = rank > ownerRank
+			if rank < ownerRank {
+				if _, exists := digValue(root, parts); exists {
+					continue
+				}
+			}
+			replaceNested = replaceNested && rank > ownerRank
 		}
 		if replaceRoot {
 			// A source can redefine the root assembled from lower-tier children.
@@ -120,9 +125,20 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			}
 		}
 		if assembled {
-			for name := range pathRanks {
-				if strings.HasPrefix(name, fact.Name+".") {
+			// Winners bound every explicit rank and every implicit ancestor.
+			// Build the prefix index only if a parent actually displaces children.
+			if rankedNames == nil {
+				rankedNames = slices.Sorted(maps.Keys(winners))
+			}
+			prefix := fact.Name + "."
+			start, _ := slices.BinarySearch(rankedNames, prefix)
+			for _, name := range rankedNames[start:] {
+				if !strings.HasPrefix(name, prefix) {
+					break
+				}
+				for len(name) >= len(prefix) {
 					delete(pathRanks, name)
+					name = name[:strings.LastIndexByte(name, '.')]
 				}
 			}
 		}
@@ -259,21 +275,27 @@ func factChild(value any, part string) (any, bool) {
 	case map[string]any:
 		next, ok := v[part]
 		return next, ok
-	case map[any]any:
-		if next, ok := v[part]; ok {
-			return next, true
-		}
-		var match any
-		found := false
-		for key, child := range v {
-			if fmt.Sprint(key) == part {
-				if found {
-					return nil, false
-				}
-				match, found = child, true
+	}
+	if row, ok := interfaceKeyedFactMap(value); ok {
+		key := reflect.ValueOf(part)
+		if key.Type().AssignableTo(row.Type().Key()) {
+			if child := row.MapIndex(key); child.IsValid() {
+				return child.Interface(), true
 			}
 		}
-		return match, found
+		var match reflect.Value
+		for key, child := range row.Seq2() {
+			if fmt.Sprint(key.Interface()) == part {
+				if match.IsValid() {
+					return nil, false
+				}
+				match = child
+			}
+		}
+		if match.IsValid() {
+			return match.Interface(), true
+		}
+		return nil, false
 	}
 	if row, ok := stringKeyedFactMap(value); ok {
 		child := row.MapIndex(reflect.ValueOf(part).Convert(row.Type().Key()))
@@ -286,6 +308,11 @@ func factChild(value any, part string) (any, bool) {
 		return sequence.Index(index).Interface(), true
 	}
 	return nil, false
+}
+
+func interfaceKeyedFactMap(value any) (reflect.Value, bool) {
+	row := reflect.ValueOf(value)
+	return row, row.Kind() == reflect.Map && row.Type().Key().Kind() == reflect.Interface
 }
 
 func stringKeyedFactMap(value any) (reflect.Value, bool) {

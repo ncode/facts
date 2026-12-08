@@ -12,7 +12,7 @@ import (
 // database is absent or lists no installed packages. Registered as a
 // single-output resolver so a disable of "packages" gates the whole probe
 // (ADR-0015).
-func packagesCoreFacts(s *Session) []ResolvedFact {
+func packagesCoreFacts(s *Session, paths ...string) []ResolvedFact {
 	sources := map[string]any{}
 	add := func(name string, records []any) {
 		if len(records) > 0 {
@@ -57,8 +57,17 @@ func packagesCoreFacts(s *Session) []ResolvedFact {
 			add("nix", nixPackages(s.commandOutput))
 		}
 	case "windows":
-		add("registry", registryPackages(s.commandOutput))
-		add("appx", appxPackages(s.commandOutput))
+		registry, appx := requestsPath(paths, "packages.registry"), requestsPath(paths, "packages.appx")
+		switch {
+		case registry && appx:
+			first, second := windowsScriptPair(s.commandOutput, registryPackagesScript, appxPackagesScript)
+			add("registry", parseRegistryPackages(first))
+			add("appx", parseAppxPackages(second))
+		case registry:
+			add("registry", registryPackages(s.commandOutput))
+		case appx:
+			add("appx", appxPackages(s.commandOutput))
+		}
 	}
 
 	if len(sources) == 0 {

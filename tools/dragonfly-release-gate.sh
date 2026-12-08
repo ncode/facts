@@ -18,7 +18,7 @@ fi
 
 FACT_SET="os.name os.family os.release os.architecture os.hardware kernel.name \
 kernel.release.full kernel.version.full kernel.release.major virtual is_virtual \
-networking memory memory.system.total processors processors.count system_uptime \
+networking memory memory.system.total processors processors.count system_uptime system_uptime.seconds \
 load_averages mountpoints disks partitions path"
 
 # shellcheck disable=SC2086
@@ -43,7 +43,7 @@ printf '%s\n' "$out" | grep -Eq '"os.family"[[:space:]]*:[[:space:]]*"DragonFly"
 
 for key in os.release os.architecture os.hardware kernel.release.full kernel.version.full \
     kernel.release.major virtual is_virtual networking memory memory.system.total \
-    processors processors.count system_uptime load_averages mountpoints disks partitions path; do
+    processors processors.count system_uptime system_uptime.seconds load_averages mountpoints disks partitions path; do
     escaped_key=$(escape_ere "$key")
     printf '%s\n' "$out" | grep -Eq "\"$escaped_key\"[[:space:]]*:" \
         || fail "missing fact $key"

@@ -16,7 +16,7 @@ A change in descriptor ownership could drop profiler output from full or mixed r
 
 ## Measurements
 
-On macOS/arm64 with Go 1.27.4, eight one-operation samples per revision gave the following medians. The same harness built the binary once and started a fresh process for every timed CLI invocation.
+On macOS/arm64 with Go 1.27.4, eight one-operation samples per revision (30cbff20 and bd1dd1b4, before the independent identity-query optimization on main) gave the following medians. The same harness built the binary once and started a fresh process for every timed CLI invocation.
 
 | Workload | Before | After |
 | --- | ---: | ---: |

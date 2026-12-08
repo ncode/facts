@@ -16,8 +16,9 @@ import (
 var Version = "dev" // ponytail: var, not const, so the build pipeline can inject the git tag
 
 // CoreFacts returns the small cross-platform fact set used by the initial Go
-// CLI. disabled is the resolution-gating set: single-output categories whose
-// top-level fact name it contains skip resolution entirely (ADR-0015). The
+// CLI. disabled is the resolution-gating set: a gateable category skips
+// resolution when it contains every top-level root the category can emit
+// (ADR-0015). The
 // result is memoized per Session, keyed by a fingerprint of the disabled set, so
 // a repeat call with the same set reuses the build while a call with a different
 // set rebuilds (the gating depends on disabled, so a stale memo would misgate).
@@ -61,32 +62,57 @@ func buildCoreFacts(s *Session, disabled map[string]bool) []ResolvedFact {
 	return buildPlannedCoreFacts(s, disabled, nil, nil)
 }
 
-func coreQueryRoots(queries []string) map[string]bool {
+// A nil scope selects all descriptors. A present root with no paths requests
+// its complete output, including siblings visible through a library snapshot.
+type coreQueryScope map[string][]string
+
+func coreQueryRoots(queries []string) coreQueryScope {
 	if len(queries) == 0 {
 		return nil
 	}
-	roots := make(map[string]bool, len(queries))
+	roots := make(coreQueryScope, len(queries))
 	for _, query := range queries {
-		root, _, _ := strings.Cut(strings.ToLower(query), ".")
-		if strings.Contains(query, "*") {
+		query = strings.ToLower(query)
+		root, _, _ := strings.Cut(query, ".")
+		if strings.Contains(query, "*") && !slices.ContainsFunc(coreFactDescriptors, func(d coreFactDescriptor) bool {
+			return slices.Contains(d.emittedRoots, root)
+		}) {
 			return nil
 		}
-		roots[root] = true
+		roots[root] = append(roots[root], query)
 	}
 	return roots
 }
 
-func buildPlannedCoreFacts(s *Session, disabled, roots map[string]bool, cached func(string) (any, bool)) []ResolvedFact {
+func buildPlannedCoreFacts(s *Session, disabled map[string]bool, roots coreQueryScope, cached func(string) (any, bool)) []ResolvedFact {
 	build := newCoreFactBuild(s)
+	return resolveCoreFactDescriptors(build, disabled, coreFactDescriptors, roots, cached)
+}
+
+func resolveCoreFactDescriptors(build *coreFactBuild, disabled map[string]bool, descriptors []coreFactDescriptor, roots coreQueryScope, cached func(string) (any, bool)) []ResolvedFact {
 	facts := make([]ResolvedFact, 0)
-	for _, descriptor := range coreFactDescriptors {
-		if s.Context().Err() != nil {
+	for _, descriptor := range descriptors {
+		if build.s.Context().Err() != nil {
 			break
 		}
-		if roots != nil && !slices.ContainsFunc(descriptor.emittedRoots, func(root string) bool { return roots[root] }) {
-			continue
+		build.paths = nil
+		if roots != nil {
+			matched, whole := false, false
+			for _, root := range descriptor.emittedRoots {
+				if paths, ok := roots[root]; ok {
+					matched = true
+					whole = whole || len(paths) == 0
+					build.paths = append(build.paths, paths...)
+				}
+			}
+			if !matched {
+				continue
+			}
+			if whole {
+				build.paths = nil
+			}
 		}
-		if descriptor.class == coreFactStandalone && disabled[descriptor.root] {
+		if !descriptor.shouldRun(disabled) {
 			continue
 		}
 		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {

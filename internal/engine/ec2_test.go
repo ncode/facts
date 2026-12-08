@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -242,6 +244,7 @@ func TestEC2Facts_returnsMetadataAndUserdataForAWSHypervisors(t *testing.T) {
 
 	client := newEC2Client(server.URL+"/latest", server.Client())
 	facts := ec2Facts(testSession, client, virtualization{Name: "aws", IsVirtual: true})
+	assertDescriptorDeclaresFacts(t, "ec2_metadata", facts)
 	got := Collection(facts)
 	metadata, ok := got["ec2_metadata"].(map[string]any)
 	if !ok {
@@ -415,4 +418,124 @@ func TestLinuxGCEFacts_fetchesMetadataAndCloudProvider(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("linuxGCEFacts(context.Background(), ) = %#v, want %#v", got, want)
 	}
+}
+
+func TestEC2NegotiationScope(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		status, wantPuts int
+	}{{"unsupported", 404, 1}, {"transport", 0, 1}, {"temporary service failure", 503, 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			puts := 0
+			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				status := 200
+				if r.Method == http.MethodPut {
+					puts++
+					status = tc.status
+					if status == 0 {
+						return nil, errors.New("offline")
+					}
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("fallback"))}, nil
+			})}
+			for i := 1; i <= 2; i++ {
+				ec := newEC2Client("http://fixture.invalid", hc)
+				for range 2 {
+					if got := ec.userdata(t.Context()); got != "fallback" {
+						t.Fatal("lost fallback response")
+					}
+				}
+				if puts != i*tc.wantPuts {
+					t.Fatalf("discovery %d attempted %d negotiations, want %d", i, puts, i*tc.wantPuts)
+				}
+			}
+		})
+	}
+}
+
+func TestEC2NegotiationRecoversAfterAuthenticationChallenge(t *testing.T) {
+	var puts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			if puts.Add(1) == 1 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte("recovered"))
+			return
+		}
+		if r.Header.Get("X-aws-ec2-metadata-token") != "recovered" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte("available"))
+	}))
+	defer srv.Close()
+	c := newEC2Client(srv.URL, srv.Client())
+	if got := c.userdata(t.Context()); got != "available" || puts.Load() != 2 {
+		t.Fatalf("response %q after %d negotiations", got, puts.Load())
+	}
+}
+
+func TestCancelledEC2NegotiationDoesNotSuppressLaterToken(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	puts, gets := 0, 0
+	client := newEC2Client("http://fixture.invalid", &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPut {
+			puts++
+			if puts == 1 {
+				cancel()
+				return nil, context.Canceled
+			}
+		} else {
+			gets++
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("available"))}, nil
+	})})
+	if got := client.userdata(ctx); got != "" || gets != 0 {
+		t.Fatal("cancelled negotiation reached fallback")
+	}
+	if got := client.userdata(t.Context()); got != "available" || puts != 2 || gets != 1 {
+		t.Fatal("cancelled request affected the next negotiation")
+	}
+}
+
+func TestEC2OverlapsIndependentReadsAndSharesTokenRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var puts, arrivals atomic.Int32
+		bothReading := make(chan struct{})
+		hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			status, body := http.StatusOK, ""
+			switch {
+			case r.Method == http.MethodPut:
+				body = "fresh"
+				if puts.Add(1) == 1 {
+					body = "stale"
+				}
+			case r.Header.Get("X-aws-ec2-metadata-token") == "stale":
+				if arrivals.Add(1) == 2 {
+					close(bothReading)
+				}
+				select {
+				case <-bothReading:
+					status = http.StatusUnauthorized
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			case r.URL.Path == "/meta-data/":
+				body = "instance-type"
+			default:
+				body = "fixture"
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		s := NewSessionContext(ctx)
+		s.host = &fakeHostOS{platform: "openbsd"}
+		got := Collection(ec2Facts(s, newEC2Client("http://fixture.invalid", hc), virtualization{Name: "kvm"}))
+		if puts.Load() != 2 || got["ec2_userdata"] != "fixture" || !reflect.DeepEqual(got["ec2_metadata"], map[string]any{"instance-type": "fixture"}) {
+			t.Fatalf("got %d token requests, metadata %v, user data %v", puts.Load(), got["ec2_metadata"], got["ec2_userdata"])
+		}
+	})
 }

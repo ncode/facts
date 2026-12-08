@@ -17,7 +17,7 @@ fi
 
 FACT_SET="os.name os.family os.release os.architecture os.hardware kernel.name \
 kernel.release.full kernel.version.full kernel.release.major virtual is_virtual networking \
-memory memory.system.total processors processors.count dmi system_uptime \
+memory memory.system.total processors processors.count dmi system_uptime system_uptime.seconds \
 load_averages mountpoints disks partitions"
 
 # shellcheck disable=SC2086
@@ -38,7 +38,7 @@ printf '%s\n' "$out" | grep -Eq '"os.family"[[:space:]]*:[[:space:]]*"OpenBSD"' 
 
 for key in os.release os.architecture os.hardware kernel.release.full kernel.version.full \
     kernel.release.major virtual is_virtual networking memory memory.system.total \
-    processors processors.count dmi system_uptime load_averages \
+    processors processors.count dmi system_uptime system_uptime.seconds load_averages \
     mountpoints disks partitions; do
     printf '%s\n' "$out" | grep -Eq "\"$key\"[[:space:]]*:" \
         || fail "missing fact $key"

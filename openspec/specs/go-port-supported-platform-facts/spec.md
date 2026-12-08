@@ -655,3 +655,77 @@ Discovery SHALL derive the primary IPv4 address and its address-specific details
 
 - **WHEN** a configured primary interface has only IPv6 while another interface has IPv4
 - **THEN** primary IPv4 facts remain absent
+
+### Requirement: Partial bulk filesystem measurements
+
+A missing bulk mount measurement SHALL be eligible for an individual probe under the existing collection and concurrency limits.
+
+#### Scenario: A responsive mount is missing from the bulk result
+
+- **WHEN** a bulk snapshot contains one mount and omits another listed mount
+- **THEN** the cached mount uses its bulk measurement and the omitted mount uses any capacity obtained within the remaining budget
+
+### Requirement: Omit unavailable uname release data
+
+Discovery SHALL omit `os.release` when its uname probe produces an empty result on DragonFly BSD, NetBSD, OpenBSD, or macOS.
+
+#### Scenario: A release probe returns no version
+
+- **WHEN** the release probe returns empty output
+- **THEN** the discovered tree contains no `os.release` field
+
+### Requirement: Selective and batched Windows inventory
+
+Windows inventory SHALL avoid unrelated package sources and DMI classes for eligible leaf queries and reduce redundant PowerShell launches for complete inventory while preserving results from responsive sources.
+
+#### Scenario: One package source
+
+- **WHEN** only registry or AppX output is requested
+- **THEN** the other package source is skipped and the requested records retain their normal order and shape
+
+#### Scenario: One DMI class
+
+- **WHEN** the requested field is supplied by one WMI class
+- **THEN** the other class is skipped
+
+#### Scenario: Complete or partial inventory
+
+- **WHEN** full output is requested and a component is absent or fails
+- **THEN** usable sources and fields are preserved and unavailable values follow existing omission rules
+
+### Requirement: Discovery-local metadata negotiation
+
+Metadata retrieval SHALL reuse a failed token negotiation within a discovery when fallback is possible, permit recovery when authentication is required, and retry negotiation in a fresh discovery.
+
+#### Scenario: Unreachable endpoint
+
+- **WHEN** metadata and user data are collected in the same discovery with an unreachable token endpoint
+- **THEN** duplicate unsuccessful negotiation is avoided
+
+#### Scenario: Fallback and recovery
+
+- **WHEN** the metadata service supports unauthenticated reads or subsequently requires a token
+- **THEN** available facts remain retrievable under the supported protocol
+
+#### Scenario: Fresh discovery
+
+- **WHEN** the endpoint recovers between discovery calls
+- **THEN** the next discovery negotiates normally
+
+### Requirement: Independent EC2 reads
+Facts SHALL permit concurrent EC2 metadata and user-data reads while sharing token negotiation within one discovery. Conditional EC2 facts SHALL be documented on FreeBSD, OpenBSD, NetBSD, DragonFly and illumos.
+
+#### Scenario: Both reads need a refreshed token
+- **WHEN** both reads receive an authentication challenge for the same stale token
+- **THEN** both can use the refreshed token and retain their independently available values
+
+### Requirement: Native BSD uptime
+Facts SHALL prefer native kernel time for uptime on FreeBSD, OpenBSD, NetBSD and DragonFly and retain the existing fallback probes when the kernel read fails.
+
+#### Scenario: Recently booted machine
+- **WHEN** the kernel reports less than a minute of elapsed time
+- **THEN** `system_uptime.seconds` SHALL report whole elapsed seconds, including zero
+
+#### Scenario: DragonFly wall-clock boot date
+- **WHEN** DragonFly reports a kernel uptime that implies a boot before the Unix epoch
+- **THEN** uptime SHALL use the age of PID 1 when its start timestamp is valid, and report unknown uptime otherwise

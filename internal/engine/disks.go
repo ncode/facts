@@ -950,10 +950,6 @@ func parseNetBSDDkctlWedges(input string, sectorSize int64) map[string]any {
 	return partitions
 }
 
-func partitionsFact(partitions, mountpoints map[string]any) map[string]any {
-	return partitionsFactWithMountEntries(partitions, nil, mountpoints)
-}
-
 // partitionsFacts returns the partitions fact, or nothing when device
 // enumeration yields no entries: Ruby Facter omits the fact instead of
 // emitting an empty map (the resting state on macOS).
@@ -1083,12 +1079,14 @@ func rootMountpoint(s *Session) map[string]any {
 	ctx, cancel := context.WithTimeout(s.Context(), mountCollectionTimeout)
 	defer cancel()
 	if host, ok := s.host.(interface{ cachedMountpointStats() map[string]mountStat }); ok {
-		cached, completed := boundedMountProbe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
+		cached, completed := s.mountProbes.probe(ctx, mountProbeKey{host: s.host, bulk: true}, func() mountProbeResult {
 			return mountProbeResult{bulk: host.cachedMountpointStats()}
 		})
 		return mountpointsFact(entries, func(path string) (mountStat, bool) {
-			stats, ok := cached.bulk[path]
-			return stats, completed && ok
+			if stats, ok := cached.bulk[path]; completed && ok {
+				return stats, true
+			}
+			return s.statMountpointContext(ctx, path)
 		})
 	}
 	return mountpointsFact(entries, func(path string) (mountStat, bool) {

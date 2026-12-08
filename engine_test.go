@@ -18,13 +18,19 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ncode/facts/internal/engine"
 )
 
 // hermeticSnapshot is discovered once and shared by read-only query tests;
 // discovery re-probes the host, so per-test discovery would be needlessly
 // slow.
 var hermeticSnapshot = sync.OnceValue(func() *Snapshot {
-	eng, err := New()
+	// The schema and query fixtures must not depend on a runner's live cloud inventory.
+	eng, err := New(func(cfg *engine.EngineConfig) error {
+		cfg.ExtraDisabled = []string{"cloud", "ec2_metadata", "ec2_userdata", "az_metadata", "gce"}
+		return nil
+	})
 	if err != nil {
 		panic(err)
 	}
@@ -142,7 +148,7 @@ func TestWithConfigFile_loadsConfiguredDirs(t *testing.T) {
 }
 
 func TestWithConfigFile_recomputesDiscoveryPolicyEachDiscover(t *testing.T) {
-	cacheDir := redirectCacheDir(t)
+	cacheDir, defaults := cacheDefaults(t)
 	firstDir := t.TempDir()
 	writeTestFile(t, firstDir, "site.txt", "site_location=first\n")
 	writeTestFile(t, firstDir, "blocked.txt", "blocked_probe=blocked\n")
@@ -162,6 +168,7 @@ facts : {
 		WithCache(), WithCacheNamespace("fixture"),
 		WithConfigFile(configPath),
 		WithFact("cache_probe", func(context.Context) (any, error) { return "cached", nil }),
+		defaults,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -395,10 +402,21 @@ func TestSnapshotValue_missingVersusNilValuedFact(t *testing.T) {
 }
 
 func TestDiscover_notApplicableFactsAreAbsentNotErrors(t *testing.T) {
-	snap := hermeticSnapshot()
-
-	if value, err := snap.Value("ec2_metadata"); !errors.Is(err, ErrFactNotFound) {
-		t.Fatalf("Value(ec2_metadata) = %#v, %v, want not-applicable fact absent", value, err)
+	// Pick a core fact whose platform precondition is false on this host.
+	query := "xen"
+	if runtime.GOOS == "linux" {
+		query = "os.windows.system32"
+	}
+	eng, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snap.Value(query); !errors.Is(err, ErrFactNotFound) {
+		t.Fatalf("Value(%q) error = %v, want ErrFactNotFound", query, err)
 	}
 }
 

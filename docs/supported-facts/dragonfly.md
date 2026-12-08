@@ -67,11 +67,12 @@ $ facts --json
 
 ## Fact Contract
 
-117 schema entries include `dragonfly`.
+120 schema entries include `dragonfly`.
 
 | Fact | Type | Conditional | Description |
 | --- | --- | --- | --- |
 | `augeas.version` | `string` | yes | The Augeas version reported by augparse, when Augeas is installed. |
+| `cloud.provider` | `string` | yes | The cloud provider hosting the machine: aws, azure, or gce. |
 | `disks.*` | `map` | yes | A block device attached to the system, keyed by device name. |
 | `disks.*.size` | `string` | yes | The display size of the disk, such as 1.00 GiB. |
 | `disks.*.size_bytes` | `integer` | yes | The size of the disk, in bytes. |
@@ -84,6 +85,8 @@ $ facts --json
 | `dmi.product.name` | `string` | yes | The product name of the system (the hardware model on macOS). |
 | `dmi.product.serial_number` | `string` | yes | The serial number of the system. |
 | `dmi.product.uuid` | `string` | yes | The hardware UUID of the system. |
+| `ec2_metadata` | `map` | yes | EC2 instance metadata on AWS instances, with role credential branches omitted. |
+| `ec2_userdata` | `string` | yes | The EC2 instance user data, on AWS instances that define it. |
 | `facterversion` | `string` | no | The Facter compatibility version of the Facts engine. |
 | `identity.gid` | `integer` | no | The group identifier of the user running Facts. |
 | `identity.group` | `string` | no | The group name of the user running Facts. |

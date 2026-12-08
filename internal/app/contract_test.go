@@ -29,7 +29,7 @@ import (
 func TestRun_queriedLegacyAliasIsAnOrdinaryMissingFact(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"operatingsystem"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"operatingsystem"}); err != nil {
 		t.Fatalf("Run(operatingsystem) err = %v, want nil", err)
 	}
 	if got := stdout.String(); got != "" {
@@ -43,7 +43,7 @@ func TestRun_queriedLegacyAliasIsAnOrdinaryMissingFact(t *testing.T) {
 func TestRun_strictQueriedLegacyAliasIsMissing(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	err := Run(&stdout, &stderr, []string{"--strict", "operatingsystem"})
+	err := runForTest(&stdout, &stderr, []string{"--strict", "operatingsystem"})
 	status, ok := err.(ExitStatus)
 	if !ok {
 		t.Fatalf("Run() err = %T %[1]v, want ExitStatus", err)
@@ -63,7 +63,7 @@ func TestRun_queriedNilExternalFactRendersJSONNull(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--json", "nil_fact"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--json", "nil_fact"}); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]any
@@ -87,7 +87,7 @@ func TestRun_strictQueriedNilExternalFactIsMissing(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	err := Run(&stdout, &stderr, []string{"--strict", "--external-dir", dir, "--json", "nil_fact"})
+	err := runForTest(&stdout, &stderr, []string{"--strict", "--external-dir", dir, "--json", "nil_fact"})
 	status, ok := err.(ExitStatus)
 	if !ok {
 		t.Fatalf("Run() err = %T %[1]v, want ExitStatus", err)
@@ -120,7 +120,7 @@ func TestRun_nilExternalOverrideUsesStrictMissingContract(t *testing.T) {
 	for _, mode := range [][]string{nil, {"--force-dot-resolution"}} {
 		args := append([]string{"--external-dir", dir, "--no-cache", "--json", "--disable", "packages"}, mode...)
 		var stdout, stderr bytes.Buffer
-		if err := Run(&stdout, &stderr, args); err != nil {
+		if err := runForTest(&stdout, &stderr, args); err != nil {
 			t.Fatal(err)
 		}
 		var full map[string]any
@@ -132,7 +132,7 @@ func TestRun_nilExternalOverrideUsesStrictMissingContract(t *testing.T) {
 		}
 		stdout.Reset()
 		stderr.Reset()
-		err := Run(&stdout, &stderr, append(args, "--strict", "audit_override", "audit_override.child"))
+		err := runForTest(&stdout, &stderr, append(args, "--strict", "audit_override", "audit_override.child"))
 		if status, ok := err.(ExitStatus); !ok || status.Code() != 1 || !strings.Contains(stderr.String(), "audit_override.child") {
 			t.Errorf("strict status = %v and diagnostic = %q", err, stderr.String())
 		}
@@ -156,7 +156,7 @@ func TestRun_machineFormatsPreserveEmptyCollectionsAndNullSlots(t *testing.T) {
 	for _, queries := range [][]string{nil, {"audit_shapes"}, {"audit_shapes", "facterversion"}} {
 		t.Run(fmt.Sprint(queries), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if err := Run(&stdout, &stderr, append(append([]string{"--yaml"}, args...), queries...)); err != nil {
+			if err := runForTest(&stdout, &stderr, append(append([]string{"--yaml"}, args...), queries...)); err != nil {
 				t.Fatal(err)
 			}
 			var output map[string]any
@@ -177,7 +177,7 @@ func TestRun_machineFormatsPreserveEmptyCollectionsAndNullSlots(t *testing.T) {
 				t.Errorf("YAML items = %#v", shape["items"])
 			}
 			stdout.Reset()
-			if err := Run(&stdout, &stderr, append(append([]string{"--hocon"}, args...), queries...)); err != nil {
+			if err := runForTest(&stdout, &stderr, append(append([]string{"--hocon"}, args...), queries...)); err != nil {
 				t.Fatal(err)
 			}
 			out := stdout.String()
@@ -197,7 +197,7 @@ func TestRun_invalidExternalArrayIndexQueriesPrintNothing(t *testing.T) {
 
 	for _, query := range []string{"arr_fact.3", "arr_fact.abc", "arr_fact.-1"} {
 		var stdout, stderr bytes.Buffer
-		if err := Run(&stdout, &stderr, []string{"--external-dir", dir, query}); err != nil {
+		if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, query}); err != nil {
 			t.Fatalf("Run(%s) err = %v", query, err)
 		}
 		if got := stdout.String(); got != "" {
@@ -216,7 +216,7 @@ func TestRun_partialDottedExternalFactQueryRequiresForceDotResolution(t *testing
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "a.b"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "a.b"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stdout.String(); got != "" {
@@ -225,7 +225,7 @@ func TestRun_partialDottedExternalFactQueryRequiresForceDotResolution(t *testing
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--force-dot-resolution", "a.b"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--force-dot-resolution", "a.b"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := stdout.String(), "{\n  c => \"custom\"\n}\n"; got != want {
@@ -242,7 +242,7 @@ func TestRun_partialDottedExternalFactQueryRequiresForceDotResolution(t *testing
 func TestRun_trailingOptionTokensAreTreatedAsQueries(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--json", "os.name", "--timing", "kernel"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--json", "os.name", "--timing", "kernel"}); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]any
@@ -275,7 +275,7 @@ func TestRun_configExternalDirLoadsExternalFacts(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--config", configPath, "site_location"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--config", configPath, "site_location"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := stdout.String(), "lab\n"; got != want {
@@ -301,7 +301,7 @@ func TestRun_retiredCustomFactConfigKeysAreInert(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--config", configPath, "site_role"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--config", configPath, "site_role"}); err != nil {
 		t.Fatalf("Run() err = %v, want retired config keys ignored", err)
 	}
 	if got := stdout.String(); got != "" {
@@ -316,7 +316,7 @@ func TestRun_noExternalFactsSkipsEnvironmentExternalFacts(t *testing.T) {
 	t.Setenv("FACTER_site_location", "lab")
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--no-external-facts", "site_location"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--no-external-facts", "site_location"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stdout.String(); got != "" {
@@ -336,7 +336,7 @@ func TestRun_configNoExternalFactsSkipsEnvironmentExternalFacts(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--config", configPath, "site_location"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--config", configPath, "site_location"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stdout.String(); got != "" {
@@ -358,7 +358,7 @@ func TestRun_facterlibHasNoEffectOnDiscovery(t *testing.T) {
 	t.Setenv("FACTERLIB", dir)
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"site_role"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"site_role"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stdout.String(); got != "" {
@@ -372,7 +372,7 @@ func TestRun_facterlibHasNoEffectOnDiscovery(t *testing.T) {
 func TestRun_rejectsUnknownLongOption(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
-	err := Run(&stdout, &stderr, []string{"--unknown-option", "os.name"})
+	err := runForTest(&stdout, &stderr, []string{"--unknown-option", "os.name"})
 	if err == nil {
 		t.Fatal("Run() err = nil, want unknown option error")
 	}
@@ -394,7 +394,7 @@ func TestRun_warnsAndSkipsRubyExternalFact(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "rb_fact"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "rb_fact"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := stdout.String(); got != "" {
@@ -418,7 +418,7 @@ func TestRun_configBlocklistLegacyIsInert(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 
-	if err := Run(&stdout, &stderr, []string{"--config", configPath, "--json", "os.name", "kernel"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--config", configPath, "--json", "os.name", "kernel"}); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]any
@@ -440,7 +440,7 @@ func TestRun_queryPreservesVisibleChildCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	err := Run(&stdout, &stderr, []string{"--no-cache", "--external-dir", dir, "--json", "path.BuildID", "path.buildid"})
+	err := runForTest(&stdout, &stderr, []string{"--no-cache", "--external-dir", dir, "--json", "path.BuildID", "path.buildid"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestRun_externalYAMLLiteralKeyWins(t *testing.T) {
 	}
 	for range 16 {
 		var stdout, stderr bytes.Buffer
-		if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "path.phase"}); err != nil {
+		if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "path.phase"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.TrimSpace(stdout.String()); got != "literal" {
@@ -479,7 +479,7 @@ func TestRun_externalYAMLMixedKeysFormatAsJSON(t *testing.T) {
 	for _, queries := range [][]string{nil, {"path"}} {
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"--external-dir", dir, "--no-cache", "--json"}, queries...)
-		if err := Run(&stdout, &stderr, args); err != nil {
+		if err := runForTest(&stdout, &stderr, args); err != nil {
 			t.Fatalf("Run(%v): %v", queries, err)
 		}
 		var got struct {
@@ -501,7 +501,7 @@ func TestRun_externalYAMLMixedKeysFormatAsStructuredText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]map[string]string
@@ -509,7 +509,7 @@ func TestRun_externalYAMLMixedKeysFormatAsStructuredText(t *testing.T) {
 		t.Errorf("YAML output %q decoded to %#v, %v", stdout.String(), got, err)
 	}
 	stdout.Reset()
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "{\n    1=one\n    phase=ready\n}\n"
@@ -526,7 +526,7 @@ func TestRun_machineFormatsReportConvertedKeyCollision(t *testing.T) {
 	}
 	for _, format := range []string{"--json", "--yaml", "--hocon"} {
 		var stdout, stderr bytes.Buffer
-		err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", format, "path"})
+		err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", format, "path"})
 		if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) || stdout.Len() != 0 {
 			t.Errorf("%s result = %q, %v, want converted key collision and no output", format, stdout.String(), err)
 		}
@@ -547,7 +547,7 @@ func TestRun_hoconPreservesScalarStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path", "other"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path", "other"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`missing="null"`, `switch="true"`, `ticket="123"`, `padded="01"`, `decimal="1."`, `large="2e9999"`, `text="hello\u0007"`, `version=4.2.1`, `"other"="false"`} {
@@ -564,7 +564,7 @@ func TestRun_yamlOutputRoundTripsScalarStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]map[string]any
@@ -585,7 +585,7 @@ func TestRun_yamlPreservesNativeScalars(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--yaml", "path"}); err != nil {
 		t.Fatal(err)
 	}
 	var values map[string]map[string]any
@@ -608,7 +608,7 @@ func TestRun_hoconQuotesIncludeKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
+	if err := runForTest(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--hocon", "path"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{`"include"=include`, `"include"=enabled`} {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,6 +81,24 @@ func needsJSONNormalization(value any, remainingDepth int) bool {
 			if needsJSONNormalization(child, remainingDepth-1) {
 				return true
 			}
+		}
+	case nil:
+		return false
+	default:
+		// Typed rows can contain interface-keyed maps at any depth.
+		t := reflect.TypeOf(v)
+		switch t.Kind() {
+		case reflect.Map:
+			if t.Key().Kind() == reflect.Interface {
+				return true
+			}
+		case reflect.Array, reflect.Slice:
+		default:
+			return false
+		}
+		switch t.Elem().Kind() {
+		case reflect.Interface, reflect.Map, reflect.Array, reflect.Slice:
+			return true
 		}
 	}
 	return false
@@ -535,10 +554,6 @@ const legacyKeyColorReset = "\x1b[0m"
 // The regexes below transliterate Ruby Facter's LegacyFactFormatter gsub
 // pipeline (lib/facter/framework/formatters/legacy_fact_formatter.rb).
 var (
-	// `":` followed by whitespace becomes `" => ` (Ruby /":\s/).
-	legacyKeyDelimiterRE = regexp.MustCompile(`":\s`)
-	// Greedy per-line key unquote (Ruby /"(.*)"\ =>/).
-	legacyKeyQuoteRE = regexp.MustCompile(`"(.*)" =>`)
 	// Empty-line removal after stripping the enclosing braces (Ruby /^$\n/).
 	legacyEmptyLineRE = regexp.MustCompile(`(?m)^\n`)
 	// Multi-query top-level string unquote (Ruby /^(\S*) => "(.*)"/).
@@ -583,7 +598,7 @@ func hashToFacterFormat(value any, colorize bool, depthShift int) string {
 		return fmt.Sprint(value)
 	}
 	pretty := strings.TrimSuffix(buf.String(), "\n")
-	pretty = legacyKeyDelimiterRE.ReplaceAllString(pretty, `" => `)
+	pretty = strings.ReplaceAll(pretty, `": `, `" => `)
 	pretty = rewriteLegacyKeys(pretty, colorize, depthShift)
 	return strings.ReplaceAll(pretty, `\\`, `\`)
 }
@@ -592,20 +607,28 @@ func hashToFacterFormat(value any, colorize bool, depthShift int) string {
 // /"(.*)"\ =>/ per line) and, when colorize is set, wraps each key in the
 // palette color for its nesting depth (indentation/2 plus depthShift).
 func rewriteLegacyKeys(pretty string, colorize bool, depthShift int) string {
-	if !colorize {
-		return legacyKeyQuoteRE.ReplaceAllString(pretty, "$1 =>")
-	}
-	lines := strings.Split(pretty, "\n")
-	for i, line := range lines {
-		match := legacyKeyQuoteRE.FindStringSubmatchIndex(line)
-		if match == nil {
+	const marker = `" =>`
+	var out strings.Builder
+	out.Grow(len(pretty))
+	for line := range strings.Lines(pretty) {
+		first := strings.IndexByte(line, '"')
+		last := strings.LastIndex(line, marker)
+		if first < 0 || last <= first {
+			out.WriteString(line)
 			continue
 		}
-		depth := max(0, legacyIndentWidth(line)/2+depthShift)
-		color := legacyKeyPalette[depth%len(legacyKeyPalette)]
-		lines[i] = line[:match[0]] + color + line[match[2]:match[3]] + legacyKeyColorReset + " =>" + line[match[1]:]
+		out.WriteString(line[:first])
+		if colorize {
+			depth := max(0, legacyIndentWidth(line)/2+depthShift)
+			out.WriteString(legacyKeyPalette[depth%len(legacyKeyPalette)])
+		}
+		out.WriteString(line[first+1 : last])
+		if colorize {
+			out.WriteString(legacyKeyColorReset)
+		}
+		out.WriteString(line[last+1:])
 	}
-	return strings.Join(lines, "\n")
+	return out.String()
 }
 
 func legacyIndentWidth(line string) int {

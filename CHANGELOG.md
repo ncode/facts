@@ -19,11 +19,11 @@
   or fact group with `--disable a,b`, the `FACTS_DISABLE=a,b` environment
   variable, or the `facts.conf` `disable` key; the Facter `blocklist` key keeps
   working as its compatibility alias, and `--no-block` clears every disable
-  source. Disabling is resolution-gated — a disabled standalone-resolver fact
-  (`networking`, `processors`, `memory`, `ssh`, `timezone`, `fips`, `augeas`,
-  `xen`) is not resolved at all, not merely filtered from output; multi-output
-  categories resolve then prune. An explicitly queried fact disabled by the
-  environment or config emits a one-line stderr diagnostic.
+  source. Disabling is resolution-gated — a gateable resolver is skipped when
+  every top-level root it can emit is disabled; when any sibling root remains
+  enabled, the resolver runs and only disabled output is pruned. An explicitly
+  queried fact disabled by the environment or config emits a one-line stderr
+  diagnostic.
 - Release artifacts and cross-compile CI now include `arm` and `arm64` for
   FreeBSD, OpenBSD, and NetBSD.
 - Added native-gated Plan 9 (`plan9/amd64`) fact support for canonical
@@ -34,9 +34,24 @@
 
 ### Changed
 
-- On macOS, querying `os.name` skips the three System Profiler commands
-  used to collect hardware, software and Ethernet details. Across eight
-  macOS/arm64 samples, median CLI latency dropped from 263 ms to 16 ms.
+- EC2 discovery fetches metadata and user data concurrently. The conditional
+  AWS facts are now documented for OpenBSD, NetBSD, DragonFly BSD, and illumos.
+- BSD uptime uses the kernel directly. OpenBSD reports seconds during the
+  first minute after boot, and DragonFly falls back to the age of PID 1 if
+  the kernel uptime implies a boot before the Unix epoch.
+
+- Reduce typed decode and legacy formatting overhead for large structured facts.
+
+- Cloud discovery reuses an unavailable token endpoint result within one run and renegotiates when the service requires authentication.
+
+- Windows queries can collect a single package source or DMI class. Full Windows inventory batches compatible PowerShell queries.
+
+- Eligible CLI identity queries skip unrelated system and network probes. Wildcards under a known root limit core discovery to the categories that supply that root.
+
+- Replacing many independent structured facts avoids repeatedly scanning unrelated paths.
+
+- On macOS, queries for the OS, kernel, or filesystems skip unrelated
+  System Profiler reports. Virtualization can still share the hardware report.
 
 - Large groups of dotted facts reuse tree branches during assembly, reducing
   memory allocation and processing time.
@@ -68,6 +83,8 @@
 
 ### Security
 
+- Builds now require Go 1.26.11 or newer to include the standard-library security fixes.
+
 - External filenames use consistent case folding for disables. Fully disabled
   registered facts are skipped before their callbacks run.
 - Disable rules now cover array elements and their fields. Cloud metadata
@@ -80,6 +97,10 @@
   containing EC2 metadata. Review access to any previously exported inventory.
 
 ### Fixed
+
+- Omit `os.release` when uname returns no version on macOS, DragonFly BSD, NetBSD, or OpenBSD.
+
+- Higher-priority nested values can replace a lower-priority map. Typed rows containing mixed-key maps decode through the Go API. On macOS and FreeBSD, missing entries in the bulk mount snapshot use the remaining probe budget for an individual lookup.
 
 - JSON output rejects mixed YAML keys that become the same JSON object member
   name, including inside arrays, on Go 1.27 as well as Go 1.26.
@@ -152,6 +173,9 @@
   error for a cyclic subtree.
 - FreeBSD ARM mount facts report byte counts above 2 GiB accurately.
 
+- Fully disabled multi-output and shared-output core resolvers now skip their
+  probe work, including demand-driven DMI/GCE sharing; enabled sibling roots,
+  output pruning, queries, cache behavior, and disable diagnostics are unchanged.
 - The DragonFly `disks`/`partitions` probe no longer reports empty memory-disk
   (`md`) phantoms and no longer fans out `disklabel` across non-existent slice
   targets. It skips `md`/`cd` pseudo-devices and enumerates only the slice nodes
