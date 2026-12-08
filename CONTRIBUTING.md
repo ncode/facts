@@ -77,6 +77,39 @@ carry benchmarks. When you touch one:
   CHANGELOG entry); unjustified regressions don't merge.
 - Cold diagnostic paths may skip this if the change record says why.
 
+To measure native latency, run one package at a time on the same host and Go
+toolchain. For the process and first-use measurements, this takes six samples
+with one operation per sample.
+
+```sh
+go test -p 1 -run '^$' -bench '^BenchmarkFactsProcess$' -benchtime=1x -count=6 ./cmd/facts
+go test -run '^$' -bench '^BenchmarkCoreFacts$/^cold-session$' -benchtime=1x -count=6 ./internal/engine
+go test -run '^$' -bench '^BenchmarkNativeOSNameProbes$' -benchtime=1x -count=6 ./internal/engine
+```
+
+`BenchmarkFactsProcess` builds the CLI once and verifies each JSON workload
+before timing. Each operation starts a fresh process with an empty config,
+external facts and the persistent cache disabled, and output discarded.
+Go's `-benchmem` counts parent-process allocations only. A cold session starts
+with empty Facts memoization. OS and filesystem caches can stay warm.
+`BenchmarkNativeOSNameProbes` reports calls and cumulative nanoseconds per
+operation for each command attempted during scoped OS discovery. The separate
+`kernel-release` metric includes the platform's kernel-release probe. The
+overall time also includes filesystem reads, assembly and measurement overhead.
+
+Use longer timed loops for warm reads and formatting. Snapshot reads use one
+resolved fixture with 64 records. Subtree lookup and typed decoding select the
+same sequence, while the tree case copies the entire snapshot.
+
+```sh
+go test -run '^$' -bench '^BenchmarkCoreFacts$/^warm-session$' -benchmem -count=6 ./internal/engine
+go test -run '^$' -bench '^BenchmarkSnapshotReads$' -benchmem -count=6 .
+go test -run '^$' -bench '^BenchmarkFormatJSON' -benchmem -count=6 ./internal/engine
+```
+
+Save each revision's output and use `benchstat before.txt after.txt` to compare
+the same workload. Keep native results separate by platform and toolchain.
+
 ## Release gates
 
 Every release target has a blocking, automated CI gate; a gate failure fails

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -302,7 +303,58 @@ func assertMainUsageOutput(t *testing.T, got string) {
 	}
 }
 
-func buildFactsCommand(t *testing.T) string {
+func BenchmarkFactsProcess(b *testing.B) {
+	bin := buildFactsCommand(b)
+	config := filepath.Join(b.TempDir(), "empty.conf")
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		return strings.HasPrefix(key, "FACTS_") || strings.HasPrefix(key, "FACTER_")
+	})
+	for _, tc := range []struct{ name, query string }{
+		{"version", "facterversion"}, {"os.name", "os.name"}, {"full", ""},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			args := []string{"--config", config, "--no-cache", "--no-external-facts", "--json"}
+			if tc.query != "" {
+				args = append(args, tc.query)
+			}
+			command := func() *exec.Cmd {
+				cmd := exec.CommandContext(b.Context(), bin, args...)
+				cmd.Env = env
+				return cmd
+			}
+			output, err := command().Output()
+			if err != nil {
+				b.Fatal(err)
+			}
+			var values map[string]json.RawMessage
+			if err := json.Unmarshal(output, &values); err != nil {
+				b.Fatal(err)
+			}
+			if tc.query == "" {
+				if len(values["os"]) == 0 || len(values["facterversion"]) == 0 {
+					b.Fatal("full inventory is missing required facts")
+				}
+			} else {
+				var value string
+				if err := json.Unmarshal(values[tc.query], &value); err != nil || value == "" {
+					b.Fatal("requested fact did not resolve")
+				}
+			}
+			for b.Loop() {
+				if err := command().Run(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func buildFactsCommand(t testing.TB) string {
 	t.Helper()
 	commandBuild.once.Do(func() {
 		_, file, _, ok := runtime.Caller(0)
