@@ -41,7 +41,7 @@ az_metadata:
 cloud.provider:
   type: string
   description: "The cloud provider hosting the machine: aws, azure, or gce."
-  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly]
+  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly, illumos]
   conditional: true
 
 disks.*:
@@ -160,12 +160,12 @@ ec2_metadata:
   type: map
   open_subtree: true
   description: EC2 instance metadata on AWS instances, with role credential branches omitted.
-  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly]
+  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly, illumos]
   conditional: true
 ec2_userdata:
   type: string
   description: The EC2 instance user data, on AWS instances that define it.
-  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly]
+  platforms: [linux, windows, freebsd, openbsd, netbsd, dragonfly, illumos]
   conditional: true
 
 facterversion:

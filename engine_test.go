@@ -18,13 +18,19 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ncode/facts/internal/engine"
 )
 
 // hermeticSnapshot is discovered once and shared by read-only query tests;
 // discovery re-probes the host, so per-test discovery would be needlessly
 // slow.
 var hermeticSnapshot = sync.OnceValue(func() *Snapshot {
-	eng, err := New()
+	// The schema and query fixtures must not depend on a runner's live cloud inventory.
+	eng, err := New(func(cfg *engine.EngineConfig) error {
+		cfg.ExtraDisabled = []string{"cloud", "ec2_metadata", "ec2_userdata", "az_metadata", "gce"}
+		return nil
+	})
 	if err != nil {
 		panic(err)
 	}

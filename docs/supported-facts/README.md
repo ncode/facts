@@ -13,5 +13,5 @@ These pages are generated from [`docs/schema/facts.yaml`](../schema/facts.yaml).
 | [OpenBSD](openbsd.md) | 117 |
 | [NetBSD](netbsd.md) | 121 |
 | [DragonFly BSD](dragonfly.md) | 120 |
-| [illumos](illumos.md) | 116 |
+| [illumos](illumos.md) | 119 |
 | [Plan 9](plan9.md) | 29 |

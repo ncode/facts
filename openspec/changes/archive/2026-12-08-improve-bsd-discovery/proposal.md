@@ -5,7 +5,7 @@ On BSD virtual machines without a metadata service, two independent EC2 reads ea
 ## What Changes
 
 - Read EC2 metadata and user data concurrently using one discovery-local token.
-- Document the existing conditional AWS facts for OpenBSD, NetBSD and DragonFly.
+- Document the existing conditional AWS facts for OpenBSD, NetBSD, DragonFly and illumos.
 - Prefer the native BSD kernel boot time or elapsed clock and retain the existing fallback probes.
 
 ## Capabilities

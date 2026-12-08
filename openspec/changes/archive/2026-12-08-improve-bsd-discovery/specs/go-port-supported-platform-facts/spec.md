@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Independent EC2 reads
-Facts SHALL permit concurrent EC2 metadata and user-data reads while sharing token negotiation within one discovery. Conditional EC2 facts SHALL be documented on FreeBSD, OpenBSD, NetBSD and DragonFly.
+Facts SHALL permit concurrent EC2 metadata and user-data reads while sharing token negotiation within one discovery. Conditional EC2 facts SHALL be documented on FreeBSD, OpenBSD, NetBSD, DragonFly and illumos.
 
 #### Scenario: Both reads need a refreshed token
 - **WHEN** both reads receive an authentication challenge for the same stale token
