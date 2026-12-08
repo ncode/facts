@@ -77,6 +77,9 @@
 
 ### Fixed
 
+- JSON output rejects mixed YAML keys that become the same JSON object member
+  name, including inside arrays, on Go 1.27 as well as Go 1.26.
+
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.
 
 - HOCON quotes literal `include` keys. YAML preserves the types of integral floats, infinities, NaN and native date or timestamp values.

@@ -520,7 +520,7 @@ func TestRun_externalYAMLMixedKeysFormatAsStructuredText(t *testing.T) {
 
 func TestRun_machineFormatsReportConvertedKeyCollision(t *testing.T) {
 	dir := t.TempDir()
-	content := "path:\n  01: numeric\n  \"1\": string\n"
+	content := "path:\n  selected: ready\n  rows:\n    - 01: numeric\n      \"1\": string\n"
 	if err := os.WriteFile(filepath.Join(dir, "sample.yaml"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +530,13 @@ func TestRun_machineFormatsReportConvertedKeyCollision(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `duplicate map key after string normalization: "1"`) || stdout.Len() != 0 {
 			t.Errorf("%s result = %q, %v, want converted key collision and no output", format, stdout.String(), err)
 		}
+	}
+	var stdout, stderr bytes.Buffer
+	if err := Run(&stdout, &stderr, []string{"--external-dir", dir, "--no-cache", "--json", "path.selected"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), "{\n  \"path.selected\": \"ready\"\n}\n"; got != want {
+		t.Errorf("unaffected query = %q, want %q", got, want)
 	}
 }
 
