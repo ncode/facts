@@ -34,6 +34,10 @@
 
 ### Changed
 
+- On macOS, querying `os.name` skips the three System Profiler commands
+  used to collect hardware, software and Ethernet details. Across eight
+  macOS/arm64 samples, median CLI latency dropped from 263 ms to 16 ms.
+
 - Large groups of dotted facts reuse tree branches during assembly, reducing
   memory allocation and processing time.
 

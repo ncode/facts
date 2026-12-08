@@ -959,6 +959,15 @@ func cutMacOSSystemProfilerLine(line string) (string, string, bool) {
 	return strings.TrimSpace(key), strings.TrimSpace(value), true
 }
 
+func macOSProfilerCoreFacts(s *Session) []ResolvedFact {
+	if s.goos() != "darwin" {
+		return nil
+	}
+	facts := macOSSystemProfilerFacts(s.cachedMacOSSystemProfilerHardware())
+	facts = append(facts, macOSSystemProfilerSoftwareFacts(s.cachedMacOSSystemProfilerSoftware())...)
+	return append(facts, macOSSystemProfilerEthernetFacts(s.cachedMacOSSystemProfilerEthernet())...)
+}
+
 func macOSSystemProfilerFacts(hardware macOSSystemProfilerHardware) []ResolvedFact {
 	fields := []struct {
 		core  string
@@ -1843,9 +1852,6 @@ func osCoreFacts(s *Session) []ResolvedFact {
 	facts = append(facts, macOSVersionFacts(macOSInfo.ProductVersion, macOSInfo.ProductVersionExtra)...)
 	facts = append(facts, macOSStringFact("os.macosx.product", macOSInfo.ProductName)...)
 	facts = append(facts, macOSStringFact("os.macosx.build", macOSInfo.BuildVersion)...)
-	facts = append(facts, macOSSystemProfilerFacts(s.cachedMacOSSystemProfilerHardware())...)
-	facts = append(facts, macOSSystemProfilerSoftwareFacts(s.cachedMacOSSystemProfilerSoftware())...)
-	facts = append(facts, macOSSystemProfilerEthernetFacts(s.cachedMacOSSystemProfilerEthernet())...)
 	facts = append(facts, windowsSystem32Facts(currentWindowsSystem32(goos, s.getenv("SystemRoot"), func() (bool, bool) {
 		return s.getenv("PROCESSOR_ARCHITEW6432") != "", true
 	}))...)

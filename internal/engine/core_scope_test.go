@@ -77,6 +77,51 @@ func TestCoreDiscovery_missingWindowsRootSkipsProbes(t *testing.T) {
 	}
 }
 
+func TestCoreDiscoveryMacOSProfilerScope(t *testing.T) {
+	allReports := []string{"SPHardwareDataType", "SPSoftwareDataType", "SPEthernetDataType"}
+	for _, tc := range []struct {
+		name        string
+		queries     []string
+		wantReports []string
+	}{
+		{"os name", []string{"os.name"}, nil},
+		{"mixed roots", []string{"os.name", "unknown"}, nil},
+		{"virtualization", []string{"os.name", "virtual"}, []string{"SPHardwareDataType"}},
+		{"profiler", []string{"system_profiler"}, allReports},
+		{"shared hardware", []string{"virtual", "system_profiler.model_identifier"}, allReports},
+		{"wildcard", []string{"os.*"}, allReports},
+		{"full", nil, allReports},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, host := scopedCoreFixture(t)
+			host.platform = "darwin"
+			host.runOutputs[fakeRunKey("system_profiler", "SPHardwareDataType")] = "Model Identifier: VMware7,1\n"
+			host.runOutputs[fakeRunKey("system_profiler", "SPSoftwareDataType")] = "System Version: FixtureOS\n"
+			host.runOutputs[fakeRunKey("system_profiler", "SPEthernetDataType")] = "BSD name: en0\n"
+			facts := buildPlannedCoreFacts(s, nil, coreQueryRoots(tc.queries), nil)
+			var reports []string
+			for _, call := range host.runCalls {
+				if call.name == "system_profiler" {
+					reports = append(reports, call.args...)
+				}
+			}
+			if !slices.Equal(reports, tc.wantReports) {
+				t.Errorf("profiler reports = %v, want %v", reports, tc.wantReports)
+			}
+			tree := Collection(facts)
+			if slices.Contains(tc.queries, "virtual") && tree["virtual"] != "vmware" {
+				t.Errorf("virtual = %v, want vmware", tree["virtual"])
+			}
+			if slices.Contains(tc.wantReports, "SPSoftwareDataType") {
+				want := map[string]any{"model_identifier": "VMware7,1", "system_version": "FixtureOS", "bsd_name": "en0"}
+				if !reflect.DeepEqual(tree["system_profiler"], want) {
+					t.Errorf("system_profiler = %v, want %v", tree["system_profiler"], want)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkCoreDiscoveryScope(b *testing.B) {
 	for _, mode := range []struct {
 		name    string
