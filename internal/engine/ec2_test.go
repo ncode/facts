@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -497,4 +498,44 @@ func TestCancelledEC2NegotiationDoesNotSuppressLaterToken(t *testing.T) {
 	if got := client.userdata(t.Context()); got != "available" || puts != 2 || gets != 1 {
 		t.Fatal("cancelled request affected the next negotiation")
 	}
+}
+
+func TestEC2OverlapsIndependentReadsAndSharesTokenRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		var puts, arrivals atomic.Int32
+		bothReading := make(chan struct{})
+		hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			status, body := http.StatusOK, ""
+			switch {
+			case r.Method == http.MethodPut:
+				body = "fresh"
+				if puts.Add(1) == 1 {
+					body = "stale"
+				}
+			case r.Header.Get("X-aws-ec2-metadata-token") == "stale":
+				if arrivals.Add(1) == 2 {
+					close(bothReading)
+				}
+				select {
+				case <-bothReading:
+					status = http.StatusUnauthorized
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			case r.URL.Path == "/meta-data/":
+				body = "instance-type"
+			default:
+				body = "fixture"
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		s := NewSessionContext(ctx)
+		s.host = &fakeHostOS{platform: "openbsd"}
+		got := Collection(ec2Facts(s, newEC2Client("http://fixture.invalid", hc), virtualization{Name: "kvm"}))
+		if puts.Load() != 2 || got["ec2_userdata"] != "fixture" || !reflect.DeepEqual(got["ec2_metadata"], map[string]any{"instance-type": "fixture"}) {
+			t.Fatalf("got %d token requests, metadata %v, user data %v", puts.Load(), got["ec2_metadata"], got["ec2_userdata"])
+		}
+	})
 }

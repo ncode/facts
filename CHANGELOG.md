@@ -34,6 +34,12 @@
 
 ### Changed
 
+- EC2 discovery fetches metadata and user data concurrently. The conditional
+  AWS facts are now documented for OpenBSD, NetBSD, and DragonFly BSD.
+- BSD uptime uses the kernel directly. OpenBSD reports seconds during the
+  first minute after boot, and DragonFly falls back to the age of PID 1 if
+  the kernel uptime implies a boot before the Unix epoch.
+
 - Reduce typed decode and legacy formatting overhead for large structured facts.
 
 - Cloud discovery reuses an unavailable token endpoint result within one run and renegotiates when the service requires authentication.

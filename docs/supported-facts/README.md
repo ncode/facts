@@ -10,8 +10,8 @@ These pages are generated from [`docs/schema/facts.yaml`](../schema/facts.yaml).
 | [macOS / Darwin](darwin.md) | 111 |
 | [Windows](windows.md) | 103 |
 | [FreeBSD](freebsd.md) | 132 |
-| [OpenBSD](openbsd.md) | 114 |
-| [NetBSD](netbsd.md) | 118 |
-| [DragonFly BSD](dragonfly.md) | 117 |
+| [OpenBSD](openbsd.md) | 117 |
+| [NetBSD](netbsd.md) | 121 |
+| [DragonFly BSD](dragonfly.md) | 120 |
 | [illumos](illumos.md) | 116 |
 | [Plan 9](plan9.md) | 29 |

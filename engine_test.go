@@ -385,10 +385,21 @@ func TestSnapshotValue_missingVersusNilValuedFact(t *testing.T) {
 }
 
 func TestDiscover_notApplicableFactsAreAbsentNotErrors(t *testing.T) {
-	snap := hermeticSnapshot()
-
-	if value, err := snap.Value("ec2_metadata"); !errors.Is(err, ErrFactNotFound) {
-		t.Fatalf("Value(ec2_metadata) = %#v, %v, want not-applicable fact absent", value, err)
+	// Pick a core fact whose platform precondition is false on this host.
+	query := "xen"
+	if runtime.GOOS == "linux" {
+		query = "os.windows.system32"
+	}
+	eng, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snap.Value(query); !errors.Is(err, ErrFactNotFound) {
+		t.Fatalf("Value(%q) error = %v, want ErrFactNotFound", query, err)
 	}
 }
 
