@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -23,9 +24,21 @@ type coreFactDescriptor struct {
 }
 
 type coreFactBuild struct {
+	paths          []string
 	s              *Session
 	goos           string
 	virtualization func() virtualization
+}
+
+func (b *coreFactBuild) onlyPath(path string) bool {
+	return len(b.paths) != 0 && !slices.ContainsFunc(b.paths, func(q string) bool { return q != path })
+}
+
+// requestsPath includes both a requested parent and a requested descendant.
+func requestsPath(paths []string, field string) bool {
+	return len(paths) == 0 || slices.ContainsFunc(paths, func(q string) bool {
+		return strings.Contains(q, "*") || factHierarchyCovers(q, field) || factHierarchyCovers(field, q)
+	})
 }
 
 var coreFactDescriptors = []coreFactDescriptor{
@@ -66,11 +79,17 @@ var coreFactDescriptors = []coreFactDescriptor{
 		emittedRoots: []string{"virtual"},
 	},
 	{
-		root:         "networking",
-		group:        "networking",
-		groupOrder:   2,
-		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return networkingCoreFacts(b.s) },
+		root:       "networking",
+		group:      "networking",
+		groupOrder: 2,
+		policy:     coreFactGateable,
+		assemble: func(b *coreFactBuild) []ResolvedFact {
+			if b.goos != "plan9" && b.onlyPath("networking.hostname") {
+				_, host := shortHostnameFact(b.s)
+				return []ResolvedFact{host}
+			}
+			return networkingCoreFacts(b.s)
+		},
 		emittedRoots: []string{"networking"},
 	},
 	{
@@ -90,17 +109,22 @@ var coreFactDescriptors = []coreFactDescriptor{
 		emittedRoots: []string{"memory"},
 	},
 	{
-		root:         "os",
-		group:        "operating system",
-		groupOrder:   3,
-		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return osCoreFacts(b.s) },
+		root:       "os",
+		group:      "operating system",
+		groupOrder: 3,
+		policy:     coreFactGateable,
+		assemble: func(b *coreFactBuild) []ResolvedFact {
+			if b.onlyPath("os.name") && b.goos != "linux" && b.goos != "illumos" {
+				return []ResolvedFact{{Name: "os.name", Value: osName(b.goos, linuxDistro{})}}
+			}
+			return osCoreFacts(b.s)
+		},
 		emittedRoots: []string{"filesystems", "kernel", "os", "system_profiler"},
 	},
 	{
 		root:         "dmi",
 		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return dmiCoreFacts(b.s) },
+		assemble:     func(b *coreFactBuild) []ResolvedFact { return dmiCoreFacts(b.s, b.paths...) },
 		emittedRoots: []string{"dmi"},
 	},
 	{
@@ -162,7 +186,7 @@ var coreFactDescriptors = []coreFactDescriptor{
 		group:        "packages",
 		groupOrder:   4,
 		policy:       coreFactGateable,
-		assemble:     func(b *coreFactBuild) []ResolvedFact { return packagesCoreFacts(b.s) },
+		assemble:     func(b *coreFactBuild) []ResolvedFact { return packagesCoreFacts(b.s, b.paths...) },
 		emittedRoots: []string{"packages"},
 	},
 	{

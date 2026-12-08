@@ -694,3 +694,41 @@ func TestLoadAverageParsersUseEmptyFallbacks(t *testing.T) {
 		t.Fatalf("currentLoadAverages(plan9) = %#v, want nil", got)
 	}
 }
+
+type uptimeFixtureHost struct {
+	*fakeHostOS
+	duration time.Duration
+}
+
+func (h uptimeFixtureHost) nativeUptime() (time.Duration, error) { return h.duration, nil }
+
+func TestBSDUptimeUsesKernelReadingDuringFirstMinute(t *testing.T) {
+	host := uptimeFixtureHost{&fakeHostOS{platform: "openbsd", emptyRunDefault: true}, 17 * time.Second}
+	s := NewSessionContext(t.Context())
+	s.host = host
+	got := factsByName(uptimeCoreFacts(s))
+	if got["system_uptime.seconds"] != int64(17) {
+		t.Fatalf("seconds = %v, want 17", got["system_uptime.seconds"])
+	}
+}
+
+func TestDragonFlyUptimeWhenKernelBootPredatesUnixEpoch(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		start string
+		want  uptimeInfo
+	}{
+		{"Thu Jan  1 00:01:00 2026", uptimeInfo{Duration: time.Minute, Known: true}},
+		{"", uptimeInfo{}},
+		{"Thu Jan  1 00:03:00 2026", uptimeInfo{}},
+	} {
+		host := uptimeFixtureHost{&fakeHostOS{platform: "dragonfly", runOutputs: map[string]string{
+			fakeRunKey("env", "TZ=UTC0", "ps", "-p", "1", "-o", "lstart="): tc.start,
+		}}, time.Duration(now.Unix()+1) * time.Second}
+		s := NewSessionContext(t.Context())
+		s.host = host
+		if got := currentUptimeInfo(s, func() time.Time { return now }); got != tc.want {
+			t.Errorf("start %q: got %v, want %v", tc.start, got, tc.want)
+		}
+	}
+}

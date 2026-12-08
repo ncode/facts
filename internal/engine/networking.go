@@ -1884,6 +1884,14 @@ func ipFromAddr(addr net.Addr) (net.IP, bool) {
 	}
 }
 
+func shortHostnameFact(s *Session) (string, ResolvedFact) {
+	node, value := hostName(s)
+	if value != nil {
+		value = hostnameFromNodeName(node)
+	}
+	return node, ResolvedFact{Name: "networking.hostname", Value: value}
+}
+
 // networkingCoreFacts assembles the networking category facts (hostname/fqdn/
 // domain, interfaces, primary interface and address selection, DHCP, and the
 // IPv4/IPv6 binding facts) for the current host.
@@ -1892,13 +1900,10 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 	if goos == "plan9" {
 		return plan9NetworkingCoreFacts(s)
 	}
-	nodeName, nodeNameValue := hostName(s)
+	nodeName, hostnameFact := shortHostnameFact(s)
 	resolvedFQDN := fqdn(nodeName)
 	hostname, fqdn, domain := currentHostnameFacts(goos, nodeName, resolvedFQDN, "/etc/resolv.conf", s.readFile)
-	var hostnameValue any
-	if nodeNameValue != nil {
-		hostnameValue = hostname
-	}
+	hostnameValue := hostnameFact.Value
 	fqdnValue, domainValue := hostnameFactValues(hostnameValue, fqdn, domain)
 	interfaces := networkingInterfaces(s)
 	configuredPrimary, interfaces := currentNetworkingData(goos, interfaces, s.commandOutput, s.readFile)
@@ -1928,7 +1933,7 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 	primaryMTU := primaryInterfaceFact(interfaces, primaryInterfaceName, "mtu")
 	primaryDHCP := networkingDHCPValue(goos, interfaces, primaryInterfaceName)
 	return []ResolvedFact{
-		{Name: "networking.hostname", Value: hostnameValue},
+		hostnameFact,
 		{Name: "networking.fqdn", Value: fqdnValue},
 		{Name: "networking.domain", Value: domainValue},
 		{Name: "networking.dhcp", Value: primaryDHCP},

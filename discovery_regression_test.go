@@ -820,3 +820,17 @@ func TestAs_normalizesMixedMapsInTypedRows(t *testing.T) {
 		t.Errorf("rows = %#v, %v", got, err)
 	}
 }
+
+func TestDiscoverLiteralRetainsStructuredSiblings(t *testing.T) {
+	e, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.Discover(t.Context(), "os.name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snap.Value("os.family"); err != nil {
+		t.Fatalf("scoped snapshot lost os.family: %v", err)
+	}
+}

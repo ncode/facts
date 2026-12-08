@@ -312,7 +312,15 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			return cache.namedMember(ResolvedFact{Name: name}, e.cfg.CacheNamespace, e.cfg.CLICompat, namedPolicy).read()
 		}
 	}
-	facts = buildPlannedCoreFacts(s, plan.disabledFacts, coreQueryRoots(plan.queries), cachedCore)
+	roots := coreQueryRoots(plan.queries)
+	for root := range roots {
+		// Resolving part of a root is safe for presentation only. A library
+		// snapshot, a cache writer or a competing source can observe its siblings.
+		if !e.cfg.CLICompat || cache != nil || hasOverlappingFact(root, registeredFacts, plan.disabledFacts) || hasOverlappingFact(root, externalFacts, plan.disabledFacts) {
+			roots[root] = nil
+		}
+	}
+	facts = buildPlannedCoreFacts(s, plan.disabledFacts, roots, cachedCore)
 	facts = append(facts, registeredFacts...)
 	facts = append(facts, externalFacts...)
 	return finish()
