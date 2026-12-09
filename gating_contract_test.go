@@ -66,7 +66,7 @@ func TestDiscover_fullyDisabledCoreResolverSkipsCacheConsultation(t *testing.T) 
 		t.Fatal(err)
 	}
 	config := writeTestFile(t, t.TempDir(), "facter.conf", `facts : {
-  blocklist : [ "filesystems", "kernel", "os", "system_profiler" ],
+  blocklist : [ "filesystems", "kernel", "os" ],
   ttls : [ { "operating system" : "30 days" } ],
 }
 `)

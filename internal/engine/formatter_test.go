@@ -247,6 +247,28 @@ func TestFormatJSON_userQueriesUseOriginalQueryKeys(t *testing.T) {
 	}
 }
 
+func TestFormatJSONDeepAndCyclicSequences(t *testing.T) {
+	cycle := make([]any, 1)
+	cycle[0] = cycle
+	var deep any = map[any]any{1: "entry"}
+	for range 32 {
+		deep = []any{deep}
+	}
+	for _, tc := range []struct {
+		value any
+		valid bool
+	}{{deep, true}, {cycle, false}} {
+		p := NewProjection([]ResolvedFact{{Name: "rows", Value: tc.value}}, false)
+		got, err := FormatJSON(p)
+		if tc.valid && (err != nil || !strings.Contains(got, `"1": "entry"`)) {
+			t.Errorf("deep sequence = %q, %v", got, err)
+		}
+		if !tc.valid && (err == nil || got != "") {
+			t.Errorf("cyclic sequence = %q, %v", got, err)
+		}
+	}
+}
+
 func TestFormatJSON_userQueriesRenderStructuredEdgeValues(t *testing.T) {
 	facts := []ResolvedFact{
 		{Name: "networking", Value: map[string]any{"ip6": "::1", "maybe": nil}, UserQuery: "networking"},

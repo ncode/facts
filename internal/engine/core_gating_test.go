@@ -225,7 +225,7 @@ func TestBuildCoreFacts_multiOutputProbesRunOnlyForKeptRoots(t *testing.T) {
 	}{
 		{
 			name:  "operating system",
-			roots: []string{"filesystems", "kernel", "os", "system_profiler"},
+			roots: []string{"filesystems", "kernel", "os"},
 			probes: func(host *fakeHostOS) int {
 				return hostReadFileCount(host, "/etc/os-release")
 			},

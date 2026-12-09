@@ -50,6 +50,9 @@
 
 - Replacing many independent structured facts avoids repeatedly scanning unrelated paths.
 
+- On macOS, queries for the OS, kernel, or filesystems skip unrelated
+  System Profiler reports. Virtualization can still share the hardware report.
+
 - Large groups of dotted facts reuse tree branches during assembly, reducing
   memory allocation and processing time.
 
@@ -98,6 +101,9 @@
 - Omit `os.release` when uname returns no version on macOS, DragonFly BSD, NetBSD, or OpenBSD.
 
 - Higher-priority nested values can replace a lower-priority map. Typed rows containing mixed-key maps decode through the Go API. On macOS and FreeBSD, missing entries in the bulk mount snapshot use the remaining probe budget for an individual lookup.
+
+- JSON output rejects mixed YAML keys that become the same JSON object member
+  name, including inside arrays, on Go 1.27 as well as Go 1.26.
 
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.
 

@@ -39,24 +39,69 @@ func BuildFormatter(opts FormatOptions) func(*Projection) (string, error) {
 
 // FormatJSON renders a Projection using Facter's JSON presentation contract.
 func FormatJSON(projection *Projection) (string, error) {
-	value := any(projection.MultiQueryValues())
+	var value map[string]any
 	if projection.Shape() == ShapeFullTree {
 		value = projection.FullTree()
+	} else {
+		value = projection.MultiQueryValues()
 	}
 
-	out, err := json.MarshalIndent(value, "", "  ")
-	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type.Kind() == reflect.Map && unsupported.Type.Key().Kind() == reflect.Interface {
-		// Ordinary string-keyed inventories can be marshaled directly.
-		jsonReady, normalizeErr := JSONValue(value)
-		if normalizeErr != nil {
-			return "", fmt.Errorf("format json: %w", normalizeErr)
+	var normalized any = value
+	if needsJSONNormalization(value, 16) {
+		var err error
+		normalized, err = JSONValue(value)
+		if err != nil {
+			return "", fmt.Errorf("format json: %w", err)
 		}
-		out, err = json.MarshalIndent(jsonReady, "", "  ")
 	}
+	out, err := json.MarshalIndent(normalized, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("format json: %w", err)
 	}
 	return string(out), nil
+}
+
+// Deep or cyclic inputs go through the cycle-aware normalizer. Ordinary
+// inventories can be encoded directly without copying every map and slice.
+func needsJSONNormalization(value any, remainingDepth int) bool {
+	if remainingDepth == 0 {
+		return true
+	}
+	switch v := value.(type) {
+	case map[any]any:
+		return true
+	case map[string]any:
+		for _, child := range v {
+			if needsJSONNormalization(child, remainingDepth-1) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if needsJSONNormalization(child, remainingDepth-1) {
+				return true
+			}
+		}
+	case nil:
+		return false
+	default:
+		// Typed rows can contain interface-keyed maps at any depth.
+		t := reflect.TypeOf(v)
+		switch t.Kind() {
+		case reflect.Map:
+			if t.Key().Kind() == reflect.Interface {
+				return true
+			}
+		case reflect.Array, reflect.Slice:
+		default:
+			return false
+		}
+		switch t.Elem().Kind() {
+		case reflect.Interface, reflect.Map, reflect.Array, reflect.Slice:
+			return true
+		}
+	}
+	return false
 }
 
 // FormatYAML renders a Projection using Facter's YAML presentation contract.

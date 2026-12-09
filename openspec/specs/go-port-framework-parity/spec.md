@@ -297,6 +297,12 @@ YAML and HOCON SHALL render supported mixed YAML mappings as structured maps wit
 - **THEN** machine-format requests for the mapping MUST fail without output
 - **AND** a query using that spelling MUST report a missing fact unless an exact string key exists
 
+#### Scenario: A selected sequence contains a nested ambiguous mapping
+
+- **WHEN** a JSON request selects a sequence containing a mixed mapping with two keys that normalize to the same name
+- **THEN** the CLI MUST report the normalized-key collision and emit no stdout on every supported Go toolchain
+- **AND** selecting an unaffected scalar from the same external input MUST still succeed
+
 ### Requirement: HOCON strings survive parsing
 
 HOCON output SHALL preserve string values that resemble booleans, null, or numbers and SHALL use HOCON-compatible string escaping.

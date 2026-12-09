@@ -2261,7 +2261,7 @@ func TestMacOSSystemProfilerFactsIncludesHardwareFacts(t *testing.T) {
 		HardwareUUID:       "11111111-2222-3333-4444-555555555555",
 		SubsystemVendorID:  "0x106b",
 	})
-	assertDescriptorDeclaresFacts(t, "os", facts)
+	assertDescriptorDeclaresFacts(t, "system_profiler", facts)
 
 	collection := Collection(facts)
 	systemProfiler, ok := collection["system_profiler"].(map[string]any)

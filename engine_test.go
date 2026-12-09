@@ -361,6 +361,17 @@ func TestSnapshotValue_dottedQueryMatchesTree(t *testing.T) {
 	if got != osFact["name"] || got == "" {
 		t.Fatalf("Value(os.name) = %#v, want tree os.name %#v", got, osFact["name"])
 	}
+	eng, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := eng.Discover(t.Context(), "os.name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, err := scoped.Value("os.name"); err != nil || name != got {
+		t.Fatalf("scoped os.name = %v, %v, want %v", name, err, got)
+	}
 }
 
 func TestSnapshotValue_missingNestedQueryDoesNotReturnNearestFact(t *testing.T) {

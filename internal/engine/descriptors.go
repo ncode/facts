@@ -119,7 +119,13 @@ var coreFactDescriptors = []coreFactDescriptor{
 			}
 			return osCoreFacts(b.s)
 		},
-		emittedRoots: []string{"filesystems", "kernel", "os", "system_profiler"},
+		emittedRoots: []string{"filesystems", "kernel", "os"},
+	},
+	{
+		root:         "system_profiler",
+		policy:       coreFactGateable,
+		assemble:     func(b *coreFactBuild) []ResolvedFact { return macOSProfilerCoreFacts(b.s) },
+		emittedRoots: []string{"system_profiler"},
 	},
 	{
 		root:         "dmi",

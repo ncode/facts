@@ -28,7 +28,8 @@ virtual||0|alwaysEager|virtual
 networking|networking|2|gateable|networking
 processors|processor|6|gateable|processors
 memory|memory|1|gateable|memory
-os|operating system|3|gateable|filesystems,kernel,os,system_profiler
+os|operating system|3|gateable|filesystems,kernel,os
+system_profiler||0|gateable|system_profiler
 dmi||0|gateable|dmi
 disks||0|gateable|disks,mountpoints,partitions,zfs,zpool
 ssh||0|gateable|ssh
