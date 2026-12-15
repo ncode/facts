@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var linuxSystemdDHCPServerPattern = regexp.MustCompile(`(?m)^SERVER_ADDRESS=(\S+)`)
@@ -1673,19 +1675,33 @@ func hostNameFromLookup(lookup func() (string, error), log *slog.Logger) (string
 	return hostname, hostname
 }
 
-func fqdn(hostname string) string {
-	return fqdnWithLookup(hostname, net.LookupAddr)
-}
-
-func fqdnWithLookup(hostname string, lookup func(string) ([]string, error)) string {
-	if hostname == "" || strings.Contains(hostname, ".") {
+func fqdnWithLookup(ctx context.Context, hostname string, forward, reverse func(context.Context, string) ([]string, error)) string {
+	if hostname == "" || strings.Contains(hostname, ".") || ctx.Err() != nil {
 		return hostname
 	}
-	addrs, err := lookup(hostname)
-	if err != nil || len(addrs) == 0 {
+	// Share one deadline across all addresses on hosts with unavailable DNS.
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	addresses, err := forward(ctx, hostname)
+	if err != nil {
 		return hostname
 	}
-	return strings.TrimSuffix(addrs[0], ".")
+	for _, address := range addresses {
+		if ctx.Err() != nil {
+			break
+		}
+		names, err := reverse(ctx, address)
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			name = strings.TrimSuffix(name, ".")
+			if strings.Contains(name, ".") {
+				return name
+			}
+		}
+	}
+	return hostname
 }
 
 // currentHostnameFacts splits the node name like Ruby Facter: hostname is the
@@ -1923,7 +1939,10 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 		return plan9NetworkingCoreFacts(s)
 	}
 	nodeName, nodeNameValue := hostName(s)
-	resolvedFQDN := fqdn(nodeName)
+	resolvedFQDN := nodeName
+	if goos != "windows" {
+		resolvedFQDN = fqdnWithLookup(s.Context(), nodeName, net.DefaultResolver.LookupHost, net.DefaultResolver.LookupAddr)
+	}
 	hostname, fqdn, domain := currentHostnameFacts(goos, nodeName, resolvedFQDN, "/etc/resolv.conf", s.readFile)
 	var hostnameValue any
 	if nodeNameValue != nil {
