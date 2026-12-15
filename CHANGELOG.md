@@ -4,6 +4,10 @@
 
 ### Added
 
+- Use `global.allow-facter-overrides = ["site"]` to let Facter-compatible
+  files override only `site` in the native default directory. An empty list
+  protects all native names. Omitting the key preserves existing precedence.
+
 - New `packages` fact: the installed packages on the host, namespaced by the
   package database they come from — `packages.dpkg`, `packages.rpm`,
   `packages.pacman`, `packages.apk`, `packages.snap`, `packages.flatpak`,

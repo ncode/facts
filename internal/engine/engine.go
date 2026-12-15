@@ -229,6 +229,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		loader := externalFactLoader{
 			s:           s,
 			dirs:        plan.externalDirs,
+			overrides:   plan.overrides,
 			blocked:     plan.disabledFacts,
 			mode:        plan.loaderMode,
 			includeEnv:  plan.includeEnv,

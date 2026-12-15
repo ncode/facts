@@ -6,6 +6,7 @@ import (
 
 type discoveryPlan struct {
 	externalDirs       []string
+	overrides          []string
 	noExternalFacts    bool
 	disabledFacts      map[string]bool
 	ambientDisabled    map[string]string
@@ -62,6 +63,7 @@ func (e *Engine) planDiscovery(s *Session, queries []string) (discoveryPlan, []e
 	systemDefaults := e.cfg.SystemDefaults && !plan.noExternalFacts
 	if systemDefaults && len(plan.externalDirs) == 0 && len(config.ExternalDirs) == 0 {
 		defaultExternalDirs = e.defaultExternalDirs()
+		plan.overrides = config.FacterOverrides
 	}
 	configForDirs := config
 	configForDirs.NoExternalFacts = false

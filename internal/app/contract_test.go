@@ -263,6 +263,54 @@ func TestRun_trailingOptionTokensAreTreatedAsQueries(t *testing.T) {
 	}
 }
 
+func TestRunDefaultDirectoryOverrides(t *testing.T) {
+	native, compat := t.TempDir(), t.TempDir()
+	old := defaultExternalFactDirs
+	defaultExternalFactDirs = func() []string { return []string{native, compat} }
+	t.Cleanup(func() { defaultExternalFactDirs = old })
+	t.Setenv("FACTS_site_env", "environment")
+	for dir, data := range map[string]string{
+		native: "region=native\ntimezone=native\nsite_env=native\n",
+		compat: "region=compat\ntimezone=compat\nsite_env=compat\nsite_only=kept\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "site.txt"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name, config, timezone, region string
+		explicit                       bool
+	}{
+		{"default", "", "compat", "compat", false},
+		{"empty", "global: { allow-facter-overrides: [] }", "native", "native", false},
+		{"selective", `global: { allow-facter-overrides: ["timezone"] }`, "compat", "native", false},
+		{"multiple", `global: { allow-facter-overrides: ["region", "timezone"] }`, "compat", "compat", false},
+		{"explicit", "global: { allow-facter-overrides: [] }", "compat", "compat", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "facts.conf")
+			if err := os.WriteFile(path, []byte(tt.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--config", path, "--json", "--no-cache"}
+			if tt.explicit {
+				args = append(args, "--external-dir", native, "--external-dir", compat)
+			}
+			var stdout, stderr bytes.Buffer
+			if err := Run(&stdout, &stderr, append(args, "region", "timezone", "site_env", "site_only")); err != nil {
+				t.Fatalf("%v: %s", err, stderr.String())
+			}
+			var got map[string]string
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got["timezone"] != tt.timezone || got["region"] != tt.region || got["site_env"] != "environment" || got["site_only"] != "kept" {
+				t.Fatalf("got %v, want timezone=%s, region=%s, site_env=environment, site_only=kept", got, tt.timezone, tt.region)
+			}
+		})
+	}
+}
+
 func TestRun_configExternalDirLoadsExternalFacts(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "site.txt"), []byte("site_location=lab\n"), 0o600); err != nil {

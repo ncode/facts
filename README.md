@@ -90,7 +90,7 @@ Errors are honest: missing facts are `ErrFactNotFound`, a registered fact that l
 
 ## The CLI. Every fact, one command.
 
-The shipped binary is `facts`, and it keeps Ruby Facter's output contract — formatting, exit statuses, stderr diagnostics (with the program token rebranded to `Facts`), `facter.conf` semantics. Existing facter inputs keep working as the compat tier: `facter.conf` default paths, `FACTER_*` environment facts, and the puppetlabs fact directories are all still read, with the facts-native names winning when both are present.
+The shipped binary is `facts`, and it keeps Ruby Facter's output contract — formatting, exit statuses, stderr diagnostics (with the program token rebranded to `Facts`), `facter.conf` semantics. Existing facter inputs keep working as the compat tier: `facter.conf` default paths, `FACTER_*` environment facts, and the puppetlabs fact directories are all still read, with native config files and environment variables taking priority. External facts can override core facts. For duplicate names in the default directories, [`global.allow-facter-overrides`](docs/FACTER_CONF_COMPATIBILITY.md#choosing-which-external-file-wins) lists the exact fact names that Facter-compatible files may override.
 
 Every fact is on by default. Disable any fact or fact group with `--disable`, the `FACTS_DISABLE` environment variable, or the `facts.conf` `disable` key (the Facter `blocklist` key stays as its compatibility alias). Disabling is resolution-gated — a disabled standalone resolver is skipped, not just hidden — and `--no-block` clears every disable.
 
