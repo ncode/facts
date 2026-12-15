@@ -292,3 +292,18 @@ func TestSnapshotReturnedMutableValuesDoNotAffectSnapshot(t *testing.T) {
 func sameMap(a, b map[string]any) bool {
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
+
+func TestEscapedRootDistinguishesMergedAndNilFacts(t *testing.T) {
+	facts := []ResolvedFact{{Name: "site.links", Type: "external", Value: 12}}
+	for _, force := range []bool{false, true} {
+		p := NewProjection(facts, force)
+		p.disabled = map[string]bool{`site\.links`: true}
+		if _, ok := p.LookupValue("site.links"); ok != force {
+			t.Fatalf("merged visibility = %v, force = %v", ok, force)
+		}
+	}
+	facts[0].Value = nil
+	if v, ok := NewProjection(facts, false).LookupValue(`site\.links`); v != nil || !ok {
+		t.Fatalf("nil root = %v, %v", v, ok)
+	}
+}

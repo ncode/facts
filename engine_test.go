@@ -804,3 +804,20 @@ func TestWithLogger_routesDiagnosticsOncePerEngine(t *testing.T) {
 		t.Fatalf("logger records = %#v, want WARN with contract message %q", handler.records, want)
 	}
 }
+
+func TestSnapshotEscapedDot(t *testing.T) {
+	const query = `links.eth0\.100.0.mtu`
+	eng, err := New(WithFact("links", func(context.Context) (any, error) {
+		return map[string]any{"eth0.100": []any{map[string]any{"mtu": 1500}}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value(query); err != nil || got != 1500 {
+		t.Fatalf("MTU = %v, %v", got, err)
+	}
+}

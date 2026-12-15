@@ -94,6 +94,14 @@ The shipped binary is `facts`, and it keeps Ruby Facter's output contract — fo
 
 Every fact is on by default. Disable any fact or fact group with `--disable`, the `FACTS_DISABLE` environment variable, or the `facts.conf` `disable` key (the Facter `blocklist` key stays as its compatibility alias). Disabling is resolution-gated — a disabled standalone resolver is skipped, not just hidden — and `--no-block` clears every disable.
 
+Use `\.` for a literal dot inside a structured map key. In a shell, quote
+the path so the backslash reaches Facts. For example, run
+`facts 'networking.interfaces.eth0\.100.mtu'` to read a VLAN's MTU or
+`facts --disable 'networking.interfaces.eth0\.100' networking.interfaces`
+to omit that interface. In `facts.conf`, use
+`facts = { disable = ["networking.interfaces.eth0\.100"] }`.
+Unescaped dots still separate path segments.
+
 
 ```console
 $ brew install ncode/tap/facts

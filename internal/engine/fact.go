@@ -158,6 +158,47 @@ func sourceRank(fact ResolvedFact) int {
 	}
 }
 
+func cutFactPath(path string) (string, string, bool) {
+	for i := 0; i < len(path); i++ {
+		if path[i] == '.' && (i == 0 || path[i-1] != '\\') {
+			return strings.ReplaceAll(path[:i], `\.`, "."), path[i+1:], true
+		}
+	}
+	return strings.ReplaceAll(path, `\.`, "."), "", false
+}
+
+// Decode escaped dots only in selectors, never in emitted fact names.
+func splitFactPath(path string) []string {
+	if !strings.Contains(path, `\.`) {
+		return strings.Split(path, ".")
+	}
+	var parts []string
+	for {
+		head, tail, more := cutFactPath(path)
+		parts = append(parts, head)
+		if !more {
+			return parts
+		}
+		path = tail
+	}
+}
+
+func escapeFactKey(key string) string { return strings.ReplaceAll(key, ".", `\.`) }
+
+func queryRoot(fact ResolvedFact) string {
+	if fact.flat && strings.Contains(fact.UserQuery, `\.`) && !factHierarchyCovers(fact.Name, fact.UserQuery) {
+		return escapeFactKey(fact.Name)
+	}
+	return fact.Name
+}
+
+func joinFactPath(parts []string) string {
+	for i, part := range parts {
+		parts[i] = escapeFactKey(part)
+	}
+	return strings.Join(parts, ".")
+}
+
 // ValueForQuery returns the value selected by fact.UserQuery from fact.Value.
 func ValueForQuery(fact ResolvedFact) any {
 	value, _ := valueForQuery(fact)
@@ -166,13 +207,14 @@ func ValueForQuery(fact ResolvedFact) any {
 
 func valueForQuery(fact ResolvedFact) (any, bool) {
 	query := fact.UserQuery
-	if query == "" || query == fact.Name {
+	root := queryRoot(fact)
+	if query == "" || query == root {
 		return fact.Value, hasResolvedValue(fact)
 	}
-	if !strings.HasPrefix(query, fact.Name+".") {
-		return digValue(fact.Value, strings.Split(query, "."))
+	if !strings.HasPrefix(query, root+".") {
+		return digValue(fact.Value, splitFactPath(query))
 	}
-	return digValue(fact.Value, strings.Split(strings.TrimPrefix(query, fact.Name+"."), "."))
+	return digValue(fact.Value, splitFactPath(strings.TrimPrefix(query, root+".")))
 }
 
 // factBranch marks a map owned by the current collection build.

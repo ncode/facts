@@ -81,6 +81,8 @@
 
 ### Fixed
 
+- Support literal dots in structured query and disable paths with `\.` (for example `eth0\.100`).
+
 - Honor zero MemAvailable on Linux when computing available memory, usage and capacity.
 
 - Determine Windows administrator membership from the effective token in every display language.

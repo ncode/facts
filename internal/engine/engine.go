@@ -217,6 +217,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		}
 		snapshot := newSnapshot(facts, s.logger)
 		snapshot.projection.disabled = plan.disabledFacts
+		pruneLiteralRoots(snapshot.tree, plan.disabledFacts)
 		snapshot.dottedSelection = cloneFacts(dottedSelection)
 		return snapshot, errors.Join(failures...)
 	}

@@ -658,3 +658,64 @@ func TestRun_hoconQuotesIncludeKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestRunEscapedDot(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"links":{"eth0.100":{"mtu":1500},"eth0":{"100":{"mtu":1400}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "links.json"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const literal = `links.eth0\.100.mtu`
+	const nested = "links.eth0.100.mtu"
+	args := []string{"--external-dir", dir, "--json", "--strict", "--no-cache"}
+	var out, diag bytes.Buffer
+	if err := Run(&out, &diag, append(args, literal, nested)); err != nil {
+		t.Fatalf("%v: %s", err, diag.String())
+	}
+	var got map[string]int
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got[literal] != 1500 || got[nested] != 1400 {
+		t.Fatalf("values = %s", out.String())
+	}
+	conf := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(conf, []byte(`facts = { disable = ["links.eth0\.100"] }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--disable", `links.eth0\.100`}, {"--config", conf}} {
+		out.Reset()
+		diag.Reset()
+		err := Run(&out, &diag, append(append(args, flags...), "links", literal))
+		status, ok := err.(ExitStatus)
+		if !ok || status.Code() != 1 || !strings.Contains(diag.String(), fmt.Sprintf("%q", literal)) {
+			t.Fatalf("status %v, diagnostic %s", err, diag.String())
+		}
+		var selected map[string]any
+		if err := json.Unmarshal(out.Bytes(), &selected); err != nil {
+			t.Fatal(err)
+		}
+		links := selected["links"].(map[string]any)
+		if _, found := links["eth0.100"]; found || links["eth0"] == nil || selected[literal] != nil {
+			t.Fatalf("disabled output = %v", selected)
+		}
+	}
+}
+
+func TestRunEscapedFlatRoot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "flat.json"), []byte(`{"site.links":{"mtu":1500}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const root = `site\.links`
+	args := []string{"--external-dir", dir, "--json", "--strict", "--no-cache"}
+	var out, diag bytes.Buffer
+	if err := Run(&out, &diag, append(args, root, root+".mtu")); err != nil {
+		t.Fatalf("%v: %s", err, diag.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got[root] == nil || got[root+".mtu"] != float64(1500) {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := Run(&out, &diag, append(args, "--disable", root, "site.links")); err == nil || strings.Contains(out.String(), "1500") {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+}
