@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,15 +43,11 @@ func FormatJSON(projection *Projection) (string, error) {
 		value = projection.FullTree()
 	}
 
-	out, err := json.MarshalIndent(value, "", "  ")
-	if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok && unsupported.Type == reflect.TypeFor[map[any]any]() {
-		// Ordinary string-keyed inventories can be marshaled directly.
-		jsonReady, normalizeErr := JSONValue(value)
-		if normalizeErr != nil {
-			return "", fmt.Errorf("format json: %w", normalizeErr)
-		}
-		out, err = json.MarshalIndent(jsonReady, "", "  ")
+	normalized, err := JSONValue(value)
+	if err != nil {
+		return "", fmt.Errorf("format json: %w", err)
 	}
+	out, err := json.MarshalIndent(normalized, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("format json: %w", err)
 	}

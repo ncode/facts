@@ -991,3 +991,19 @@ func TestFormatterScalarRendering(t *testing.T) {
 		t.Fatalf("FormatHOCON() = %q, want %q", got, want)
 	}
 }
+
+func TestFormatJSONNestedMixedKeys(t *testing.T) {
+	rows := []any{map[any]any{1: "numeric", "tag": "string"}}
+	got := mustFormat(t, FormatJSON, NewProjection([]ResolvedFact{{Name: "rows", Value: rows}}, false))
+	const want = `{
+  "rows": [
+    {
+      "1": "numeric",
+      "tag": "string"
+    }
+  ]
+}`
+	if got != want {
+		t.Fatalf("JSON = %s, want %s", got, want)
+	}
+}

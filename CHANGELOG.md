@@ -81,6 +81,8 @@
 
 ### Fixed
 
+- Reject duplicate JSON object keys after converting mixed YAML keys to strings.
+
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.
 
 - HOCON quotes literal `include` keys. YAML preserves the types of integral floats, infinities, NaN and native date or timestamp values.
