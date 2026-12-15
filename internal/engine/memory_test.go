@@ -883,3 +883,14 @@ func TestBSDMemoryParsersRejectInvalidInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestLinuxMemoryMeasuredZero(t *testing.T) {
+	s := NewSession()
+	s.host = &fakeHostOS{platform: "linux", files: map[string][]byte{
+		"/proc/meminfo": []byte("MemTotal: 131072 kB\nMemAvailable: 0 kB\nMemFree: 8192 kB\nBuffers: 16384 kB\nCached: 49152 kB\n"),
+	}}
+	system := Collection(memoryCoreFacts(s))["memory"].(map[string]any)["system"].(map[string]any)
+	if system["available_bytes"] != 0 || system["used_bytes"] != 128*1024*1024 || system["capacity"] != "100.00%" {
+		t.Fatalf("system = %v", system)
+	}
+}

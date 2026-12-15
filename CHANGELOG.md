@@ -81,6 +81,8 @@
 
 ### Fixed
 
+- Honor zero MemAvailable on Linux when computing available memory, usage and capacity.
+
 - Determine Windows administrator membership from the effective token in every display language.
 
 - Resolve short hostnames before reverse DNS lookup and honor discovery cancellation.
