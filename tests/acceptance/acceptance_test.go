@@ -137,6 +137,10 @@ func TestAcceptance_releaseGateFactSetJSON(t *testing.T) {
 			t.Errorf("missing fact %q", name)
 			continue
 		}
+		// Rolling Arch Linux has no VERSION_ID.
+		if runtime.GOOS == "linux" && name == "os.release" && facts["os.name"] == "Archlinux" && value == nil {
+			continue
+		}
 		if value == nil || value == "" {
 			t.Errorf("fact %q is empty", name)
 		}
