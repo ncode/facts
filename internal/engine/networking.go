@@ -520,6 +520,33 @@ func windowsFQDN(hostname, domain string) string {
 	return hostname + "." + domain
 }
 
+type windowsRoute struct {
+	name                         string
+	ipv6                         bool
+	routeMetric, interfaceMetric uint32
+}
+
+func windowsRoutedPrimary(interfaces map[string]any, routes []windowsRoute) string {
+	var best windowsRoute
+	var cost uint64
+	for _, route := range routes {
+		key := "bindings"
+		if route.ipv6 {
+			key = "bindings6"
+		}
+		iface, _ := interfaces[route.name].(map[string]any)
+		if !hasNonIgnoredBinding(iface, key) {
+			continue
+		}
+		metric := uint64(route.routeMetric) + uint64(route.interfaceMetric)
+		if best.name == "" || (best.ipv6 && !route.ipv6) ||
+			(route.ipv6 == best.ipv6 && (metric < cost || metric == cost && route.name < best.name)) {
+			best, cost = route, metric
+		}
+	}
+	return best.name
+}
+
 func windowsPrimaryInterface(interfaces map[string]any) string {
 	for _, name := range sortedKeys(interfaces) {
 		iface, ok := interfaces[name].(map[string]any)
@@ -1906,6 +1933,9 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 	interfaces := networkingInterfaces(s)
 	configuredPrimary, interfaces := currentNetworkingData(goos, interfaces, s.commandOutput, s.readFile)
 	if goos == "windows" {
+		if routed := windowsRoutedPrimary(interfaces, windowsDefaultRoutes()); routed != "" {
+			configuredPrimary = routed
+		}
 		domain = currentWindowsNetworkingDomain(interfaces, s.commandOutput)
 		fqdn = windowsFQDN(hostname, domain)
 		fqdnValue, domainValue = hostnameFactValues(hostnameValue, fqdn, domain)

@@ -81,6 +81,8 @@
 
 ### Fixed
 
+- Prefer the Windows default route when selecting the primary network adapter.
+
 - Reject duplicate JSON object keys after converting mixed YAML keys to strings.
 
 - `facts.As` returns an error and the zero value when a fixed-size array has the wrong length, including inside a struct, map, pointer or sequence.

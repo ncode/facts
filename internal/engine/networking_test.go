@@ -3290,3 +3290,22 @@ type fakeAddr string
 
 func (a fakeAddr) Network() string { return "fake" }
 func (a fakeAddr) String() string  { return string(a) }
+
+func TestWindowsRoutedPrimary(t *testing.T) {
+	binding := func(ip string) []any { return []any{map[string]any{"address": ip}} }
+	interfaces := map[string]any{
+		"Ethernet": map[string]any{"bindings": binding("192.0.2.1")},
+		"Wi-Fi":    map[string]any{"bindings": binding("192.0.2.2")},
+		"VPN":      map[string]any{"bindings": binding("192.0.2.3"), "bindings6": binding("2001:db8::1")},
+	}
+	routes := []windowsRoute{{"missing", false, 0, 0}, {"VPN", true, 1, 1}, {"VPN", false, 1, 40}, {"Wi-Fi", false, 10, 5}}
+	if got := windowsRoutedPrimary(interfaces, routes); got != "Wi-Fi" {
+		t.Fatalf("primary = %q", got)
+	}
+	if got := windowsRoutedPrimary(interfaces, routes[:2]); got != "VPN" {
+		t.Fatalf("IPv6 primary = %q", got)
+	}
+	if windowsRoutedPrimary(interfaces, nil) != "" || windowsPrimaryInterface(interfaces) != "Ethernet" {
+		t.Fatal("unexpected fallback")
+	}
+}
