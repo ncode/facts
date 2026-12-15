@@ -121,7 +121,9 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 		return nil, err
 	}
 	if l.includeEnv && l.s.Context().Err() == nil {
+		start := l.s.startTiming()
 		envFacts, err := loadExternalEnvFacts(l.host.environ(), l.cache != nil)
+		recordTiming(start, envFacts)
 		if err != nil {
 			if l.mode == externalFactLoaderCLI {
 				return nil, err
@@ -192,7 +194,9 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				failures = append(failures, err)
 				continue
 			}
+			start := l.s.startTiming()
 			loaded, err := l.loadExternalFactFile(path, info.Mode())
+			recordTiming(start, loaded)
 			if err != nil {
 				if l.mode == externalFactLoaderCLI {
 					if errors.Is(err, errExternalFactExec) || l.s.Context().Err() != nil && errors.Is(err, l.s.Context().Err()) {

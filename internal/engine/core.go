@@ -89,13 +89,17 @@ func buildPlannedCoreFacts(s *Session, disabled, roots map[string]bool, cached f
 		if descriptor.class == coreFactStandalone && disabled[descriptor.root] {
 			continue
 		}
+		start := s.startTiming()
 		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {
 			if value, ok := cached(descriptor.root); ok && value != nil {
 				facts = append(facts, ResolvedFact{Name: descriptor.root, Value: value, cacheHit: true})
+				recordTiming(start, facts[len(facts)-1:])
 				continue
 			}
 		}
+		offset := len(facts)
 		facts = append(facts, descriptor.assemble(build)...)
+		recordTiming(start, facts[offset:])
 	}
 	return facts
 }

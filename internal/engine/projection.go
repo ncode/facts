@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Projection owns query selection and output formatting over one set of
@@ -21,6 +22,7 @@ type Projection struct {
 	facts              []ResolvedFact
 	includeTypedDotted bool
 	disabled           map[string]bool
+	timings            factTimings
 
 	tree    map[string]any
 	treeSet bool
@@ -48,7 +50,7 @@ func newProjectionWithTree(facts []ResolvedFact, includeTypedDotted bool, tree m
 // constructed from.
 func (p *Projection) Collection() map[string]any {
 	if !p.treeSet {
-		p.tree = CollectionWithDottedFacts(p.facts, p.includeTypedDotted)
+		p.tree, _ = collectTimedFacts(p.facts, p.includeTypedDotted, p.timings)
 		pruneLiteralRoots(p.tree, p.disabled)
 		p.treeSet = true
 	}
@@ -67,6 +69,10 @@ func (p *Projection) selectFacts(queries []string) []ResolvedFact {
 		fact := findFactIn(p.facts, collection, query)
 		if p.queryDisabled(query, fact) {
 			fact = missingFact(strings.ToLower(query))
+		}
+		// Standalone null and wildcard results carry their source timing directly.
+		if p.timings != nil && fact.Type == "" {
+			fact.elapsed = p.timings.forQuery(fact)
 		}
 		selected = append(selected, fact)
 	}
@@ -114,6 +120,27 @@ func (p *Projection) PresentationNames() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+// ResolutionSeconds follows PresentationNames order, including repeated queries.
+func (p *Projection) ResolutionSeconds(i int) float64 { return p.facts[i].elapsed.Seconds() }
+
+// The collector records only accepted sources and drops replaced subtrees.
+type factTimings map[string]time.Duration
+
+func (times factTimings) forQuery(fact ResolvedFact) time.Duration {
+	path := fact.UserQuery
+	if fact.flat {
+		path = escapeFactKey(fact.Name)
+	}
+	// Use the nearest owner plus any independently resolved children.
+	_, owner, _ := factHierarchyMatch(path, func(key string) (time.Duration, bool) { d, ok := times[key]; return d, ok })
+	for name, d := range times {
+		if factHierarchyCovers(path, name) {
+			owner = max(owner, d)
+		}
+	}
+	return owner
 }
 
 // OutputShape names the projection shape a formatter renders.
@@ -300,11 +327,11 @@ func findFactIn(facts []ResolvedFact, collection map[string]any, query string) R
 	for i := len(facts) - 1; i >= 0; i-- {
 		fact := facts[i]
 		if (fact.Name == folded || !nested && fact.Name == literal) && fact.Value == nil && (fact.Type == "custom" || fact.Type == "external") {
-			return ResolvedFact{Name: fact.Name, UserQuery: folded, Type: fact.Type, flat: strings.Contains(fact.Name, ".")}
+			return ResolvedFact{Name: fact.Name, UserQuery: folded, Type: fact.Type, elapsed: fact.elapsed, flat: strings.Contains(fact.Name, ".")}
 		}
 		if !strings.Contains(folded, ".") && strings.Contains(fact.Name, ".*") && factMatchesQuery(fact.Name, folded) {
 			if value, ok := collection[fact.Name]; ok {
-				return ResolvedFact{Name: fact.Name, UserQuery: folded, Value: value, Type: fact.Type, flat: true}
+				return ResolvedFact{Name: fact.Name, UserQuery: folded, Value: value, Type: fact.Type, elapsed: fact.elapsed, flat: true}
 			}
 		}
 	}

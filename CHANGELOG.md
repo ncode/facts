@@ -81,6 +81,8 @@
 
 ### Fixed
 
+- Report resolver and file durations in --timing output instead of repeating total discovery time.
+
 - Support literal dots in structured query and disable paths with `\.` (for example `eth0\.100`).
 
 - Honor zero MemAvailable on Linux when computing available memory, usage and capacity.

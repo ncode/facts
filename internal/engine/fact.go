@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ResolvedFact is a fact value after resolution and before presentation.
@@ -16,6 +17,7 @@ type ResolvedFact struct {
 	Value       any
 	UserQuery   string
 	Type        string
+	elapsed     time.Duration
 	source      string
 	filenameTTL bool
 	flat        bool
@@ -65,6 +67,10 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // vice versa). Callers that hold a logger report the collisions; pure rendering
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
+	return collectTimedFacts(facts, includeTypedDotted, nil)
+}
+
+func collectTimedFacts(facts []ResolvedFact, includeTypedDotted bool, timings factTimings) (map[string]any, []ResolvedFact) {
 	root := make(factBranch, len(facts))
 	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
@@ -88,7 +94,11 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 				continue
 			}
 		}
-		if fact.flat && !includeTypedDotted {
+		_, rootExists := root[parts[0]]
+		if !includeTypedDotted && (fact.flat || len(parts) > 1 && fact.Type != "" && !rootExists) {
+			if timings != nil {
+				timings[escapeFactKey(fact.Name)] = fact.elapsed
+			}
 			root[fact.Name] = fact.Value
 			continue
 		}
@@ -110,10 +120,6 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			// A source can redefine the root assembled from lower-tier children.
 			root[fact.Name] = fact.Value
 		} else {
-			if _, exists := root[parts[0]]; len(parts) > 1 && fact.Type != "" && !includeTypedDotted && !exists {
-				root[fact.Name] = fact.Value
-				continue
-			}
 			if !root.insert(parts, fact.Value, replaceNested) {
 				collisions = append(collisions, fact)
 				continue
@@ -123,8 +129,12 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			for name := range pathRanks {
 				if strings.HasPrefix(name, fact.Name+".") {
 					delete(pathRanks, name)
+					delete(timings, name)
 				}
 			}
+		}
+		if timings != nil {
+			timings[fact.Name] = fact.elapsed
 		}
 		pathRanks[fact.Name] = factPathRank{highest: rank, origin: rank, explicit: true}
 		for path := fact.Name; ; {

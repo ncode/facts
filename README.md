@@ -122,6 +122,11 @@ $ facts --disable networking os.name       # disable facts or groups; also FACTS
 Darwin
 ```
 
+Use `facts --timing` to see how long each resolver or external file took.
+Facts from the same source share its duration. For a queried parent assembled
+from several sources, the CLI shows the slowest contributing duration.
+Missing queries show zero. Timings exclude output formatting.
+
 ```sh
 make build   # builds ./facts from the project root
 ```

@@ -186,8 +186,9 @@ func (osHost) environ() []string {
 // the same probe agree within a run; a fresh Session re-reads the host, which
 // is how discovery stays current and how independent engines stay isolated.
 type Session struct {
-	ctx  context.Context
-	host hostOS
+	timing bool
+	ctx    context.Context
+	host   hostOS
 	// logger receives engine diagnostics when the session belongs to an
 	// Engine; when nil, diagnostics fall back to the process-wide handler
 	// callbacks that back the CLI and the Ruby-compat API.
@@ -257,6 +258,23 @@ func NewSessionContext(ctx context.Context) *Session {
 // Context returns the context this session's resolution work runs under.
 func (s *Session) Context() context.Context {
 	return s.ctx
+}
+
+func (s *Session) startTiming() time.Time {
+	if !s.timing {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+func recordTiming(start time.Time, facts []ResolvedFact) {
+	if start.IsZero() {
+		return
+	}
+	elapsed := time.Since(start)
+	for i := range facts {
+		facts[i].elapsed = elapsed
+	}
 }
 
 func (s *Session) goos() string {

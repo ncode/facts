@@ -2,7 +2,9 @@
 
 ## Purpose
 Define the internal contract that keeps accepted `facts` CLI options, parser metadata, help output, man output, and installed documentation in sync.
+
 ## Requirements
+
 ### Requirement: CLI option vocabulary is shared
 
 The `facts` CLI SHALL use one supported option vocabulary for validation, option metadata, help output, man output, installed man page content, and runtime parsing. The runtime parser's flag set SHALL be derived from the shared option metadata rather than declared independently, so an option cannot be accepted by validation and unknown to the parser (or vice versa).
@@ -142,3 +144,23 @@ The `facts` CLI SHALL translate runtime flags and config values that affect disc
 #### Scenario: CLI process-edge behavior stays in app
 - **WHEN** discovery planning moves into the engine path
 - **THEN** `internal/app` still owns stdout/stderr, help/man/version tasks, formatter selection, timing output, diagnostic rendering, strict exit behavior, and supported option validation
+
+### Requirement: Resolver-specific timing output
+
+With --timing the CLI SHALL attribute elapsed time to the source or resolver producing each presented fact, preserving line format and output order.
+
+#### Scenario: Independent sources
+
+- **WHEN** a slow external source and a fast version fact are queried together
+- **THEN** the external measurement includes its delay and the version line excludes it
+
+#### Scenario: Normal invocation
+
+- **WHEN** timing is disabled
+- **THEN** the usual output contains no timing lines
+
+#### Scenario: Shared and assembled values
+
+- **WHEN** a file supplies several values or a query selects a parent with independently resolved children
+- **THEN** values from the same file share its duration and the parent reports the slowest contributing duration
+- **AND** shadowed definitions do not contribute to a selected winner and missing queries report zero

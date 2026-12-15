@@ -2233,3 +2233,23 @@ func BenchmarkRunLegacySingleFact(b *testing.B) {
 		}
 	}
 }
+
+func TestRunTimingSeparatesExternalSourceFromVersion(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		t.Skip("requires POSIX shell")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nsleep 0.15\necho '{\"slow_probe\":{\"value\":1},\"same_file\":2}'\n"
+	if err := os.WriteFile(filepath.Join(dir, "slow.sh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	args := []string{"--external-dir", dir, "--timing", "--no-cache", "--strict", "slow_probe.value", "same_file", "facterversion"}
+	if err := Run(&out, &diag, args); err != nil {
+		t.Fatalf("%v: %s", err, diag.String())
+	}
+	var slow, shared, version float64
+	if _, err := fmt.Sscanf(out.String(), "fact 'slow_probe.value', took: (%f) seconds\nfact 'same_file', took: (%f) seconds\nfact 'facterversion', took: (%f) seconds", &slow, &shared, &version); err != nil || slow < 0.1 || slow != shared || version >= slow {
+		t.Fatalf("unexpected timings: %s", out.String())
+	}
+}
