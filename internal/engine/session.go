@@ -22,6 +22,7 @@ var coreCommandTimeout = 30 * time.Second
 const commandPipeGrace = 250 * time.Millisecond
 
 type hostOS interface {
+	windowsAdministrator() *bool
 	goos() string
 	run(context.Context, string, ...string) string
 	kernelRelease(context.Context) string

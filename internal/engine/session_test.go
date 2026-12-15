@@ -20,6 +20,7 @@ import (
 var testSession = NewSession()
 
 type fakeHostOS struct {
+	administrator  *bool
 	platform       string
 	runCalls       []fakeHostRunCall
 	runOutput      string
@@ -778,3 +779,5 @@ func TestSessionWindowsVirtualizationGatherRunsOnce(t *testing.T) {
 		t.Fatalf("gather input = %#v, want parsed wmic values", first)
 	}
 }
+
+func (h *fakeHostOS) windowsAdministrator() *bool { return h.administrator }

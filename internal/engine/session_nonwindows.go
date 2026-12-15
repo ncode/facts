@@ -7,3 +7,5 @@ func coreWindowsRoot() string {
 }
 
 func windowsDefaultRoutes() []windowsRoute { return nil }
+
+func (osHost) windowsAdministrator() *bool { return nil }

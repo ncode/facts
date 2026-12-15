@@ -40,3 +40,16 @@ func windowsDefaultRoutes() []windowsRoute {
 	}
 	return routes
 }
+
+func (osHost) windowsAdministrator() *bool {
+	sid, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return nil
+	}
+	// A null token checks enabled membership on the effective token, excluding deny-only groups.
+	member, err := windows.Token(0).IsMember(sid)
+	if err != nil {
+		return nil
+	}
+	return &member
+}

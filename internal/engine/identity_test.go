@@ -3,7 +3,6 @@ package engine
 import (
 	"reflect"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -28,30 +27,23 @@ func TestIdentityFactFromInfoWindowsOmitsPOSIXFields(t *testing.T) {
 	}
 }
 
-func TestCurrentWindowsIdentityInfoUsesWhoamiCommands(t *testing.T) {
-	t.Parallel()
-
-	host := &fakeHostOS{
-		platform:        "windows",
-		emptyRunDefault: true,
-		runOutputs: map[string]string{
-			fakeRunKey("whoami"): `MG93C9IN9WKOITF\Administrator`,
-			fakeRunKey("whoami", "/groups"): strings.Join([]string{
-				`Group Name                                 Type             SID          Attributes`,
-				`========================================== ================ ============ ===============================================`,
-				`BUILTIN\Administrators                    Alias            S-1-5-32-544 Mandatory group, Enabled by default, Enabled group`,
-			}, "\n"),
-		},
-	}
-	s := NewSession()
-	s.host = host
-
-	got := currentWindowsIdentityInfo(s)
-	if got.User != `MG93C9IN9WKOITF\Administrator` {
-		t.Fatalf("User = %q, want administrator", got.User)
-	}
-	if got.Privileged == nil || !*got.Privileged {
-		t.Fatalf("Privileged = %#v, want true", got.Privileged)
+func TestWindowsTokenPrivilege(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		member *bool
+	}{
+		{"enabled", new(true)}, {"deny-only", new(false)}, {"unavailable", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSession()
+			host := &fakeHostOS{platform: "windows", administrator: tc.member, runOutputs: map[string]string{fakeRunKey("whoami"): "Verwalter"}}
+			s.host = host
+			identity := s.cachedIdentity()
+			got, ok := identity["privileged"].(bool)
+			if identity["user"] != "Verwalter" || ok != (tc.member != nil) || (ok && got != *tc.member) || len(host.runCalls) != 1 {
+				t.Fatalf("identity = %v, calls = %v", identity, host.runCalls)
+			}
+		})
 	}
 }
 
@@ -80,76 +72,6 @@ func TestCurrentWindowsIdentityInfoLogsFailureWhenUserCannotResolveLikeRubyResol
 	want := []string{"failure resolving identity facts: "}
 	if !reflect.DeepEqual(debugMessages, want) {
 		t.Fatalf("debug messages = %#v, want %#v", debugMessages, want)
-	}
-}
-
-func TestParseWindowsAdministratorGroupsDetectsDenyOnlyAdmin(t *testing.T) {
-	t.Parallel()
-
-	output := strings.Join([]string{
-		`Group Name                                 Type             SID          Attributes`,
-		`========================================== ================ ============ ===============================================`,
-		`BUILTIN\Administrators                    Alias            S-1-5-32-544 Group used for deny only`,
-	}, "\n")
-
-	got, ok := parseWindowsAdministratorGroups(output)
-	if !ok {
-		t.Fatal("parseWindowsAdministratorGroups() ok = false, want true")
-	}
-	if got {
-		t.Fatal("parseWindowsAdministratorGroups() = true, want false")
-	}
-}
-
-func TestParseWindowsAdministratorGroups(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		output string
-		want   bool
-		wantOK bool
-	}{
-		{
-			name:   "blank output has unknown privilege",
-			output: " \n\t",
-		},
-		{
-			name: "enabled administrators group by name",
-			output: strings.Join([]string{
-				`Group Name                                 Type             SID          Attributes`,
-				`========================================== ================ ============ ===============================================`,
-				`BUILTIN\Administrators                    Alias            S-1-5-32-544 Mandatory group, Enabled by default, Enabled group`,
-			}, "\n"),
-			want:   true,
-			wantOK: true,
-		},
-		{
-			name: "enabled administrators group by SID",
-			output: strings.Join([]string{
-				`Everyone                                  Well-known group S-1-1-0      Mandatory group, Enabled by default, Enabled group`,
-				`Local account and member of Administrators group Alias S-1-5-32-544 Mandatory group, Enabled group`,
-			}, "\n"),
-			want:   true,
-			wantOK: true,
-		},
-		{
-			name: "no administrators group means known unprivileged",
-			output: strings.Join([]string{
-				`Everyone                                  Well-known group S-1-1-0 Mandatory group, Enabled group`,
-				`BUILTIN\Users                             Alias            S-1-5-32-545 Mandatory group, Enabled group`,
-			}, "\n"),
-			wantOK: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := parseWindowsAdministratorGroups(tt.output)
-			if got != tt.want || ok != tt.wantOK {
-				t.Fatalf("parseWindowsAdministratorGroups() = %v, %v; want %v, %v", got, ok, tt.want, tt.wantOK)
-			}
-		})
 	}
 }
 

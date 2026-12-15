@@ -253,11 +253,11 @@ func TestParseSSHHostPublicKeyRejectsUnknownOrInvalidKeys(t *testing.T) {
 // and backslash-joined host-key paths — from any development platform.
 func TestSSHCoreFactsFakeWindowsHostUsesProgramDataAndPrivilegeGate(t *testing.T) {
 	host := &fakeHostOS{
+		administrator:  new(true),
 		platform:       "windows",
 		environEntries: []string{`ProgramData=C:\ProgramData`},
 		runOutputs: map[string]string{
-			fakeRunKey("whoami"):            "corp\\admin\n",
-			fakeRunKey("whoami", "/groups"): `BUILTIN\Administrators S-1-5-32-544 Enabled group` + "\n",
+			fakeRunKey("whoami"): "corp\\admin\n",
 		},
 		files: map[string][]byte{
 			// Forward-slash key: production joins the windows path with
@@ -281,11 +281,11 @@ func TestSSHCoreFactsFakeWindowsHostUsesProgramDataAndPrivilegeGate(t *testing.T
 
 	// The same host without administrator membership must not discover keys.
 	unprivileged := &fakeHostOS{
+		administrator:  new(false),
 		platform:       "windows",
 		environEntries: []string{`ProgramData=C:\ProgramData`},
 		runOutputs: map[string]string{
-			fakeRunKey("whoami"):            "corp\\user\n",
-			fakeRunKey("whoami", "/groups"): "Everyone S-1-1-0 Mandatory group\n",
+			fakeRunKey("whoami"): "corp\\user\n",
 		},
 		files: map[string][]byte{
 			// Forward-slash key: production joins the windows path with
