@@ -89,3 +89,13 @@ func TestFactsSchemaConformance(t *testing.T) {
 		t.Errorf("schema entry %q lists platform %s but no discovered fact matches it: mark it `conditional: true` or fix its platforms", pattern, runtime.GOOS)
 	}
 }
+
+func TestSchemaAcceptsConditionalEC2Facts(t *testing.T) {
+	schema := loadSchema(t)
+	for _, platform := range []string{"linux", "windows", "freebsd", "openbsd", "netbsd", "dragonfly", "illumos"} {
+		paths := []string{"cloud.provider", "ec2_metadata.instance-type", "ec2_userdata"}
+		if got := schema.UndocumentedPaths(paths, platform); len(got) > 0 {
+			t.Errorf("%s undocumented paths %v", platform, got)
+		}
+	}
+}

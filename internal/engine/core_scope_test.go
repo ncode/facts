@@ -3,6 +3,7 @@ package engine
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -77,6 +78,52 @@ func TestCoreDiscovery_missingWindowsRootSkipsProbes(t *testing.T) {
 	}
 }
 
+func TestCoreDiscoveryMacOSProfilerScope(t *testing.T) {
+	allReports := []string{"SPHardwareDataType", "SPSoftwareDataType", "SPEthernetDataType"}
+	for _, tc := range []struct {
+		name        string
+		queries     []string
+		wantReports []string
+	}{
+		{"os name", []string{"os.name"}, nil},
+		{"mixed roots", []string{"os.name", "unknown"}, nil},
+		{"virtualization", []string{"os.name", "virtual"}, []string{"SPHardwareDataType"}},
+		{"profiler", []string{"system_profiler"}, allReports},
+		{"shared hardware", []string{"virtual", "system_profiler.model_identifier"}, allReports},
+		{"os wildcard", []string{"os.*"}, nil},
+		{"conservative wildcard", []string{"*"}, allReports},
+		{"full", nil, allReports},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, host := scopedCoreFixture(t)
+			host.platform = "darwin"
+			host.runOutputs[fakeRunKey("system_profiler", "SPHardwareDataType")] = "Model Identifier: VMware7,1\n"
+			host.runOutputs[fakeRunKey("system_profiler", "SPSoftwareDataType")] = "System Version: FixtureOS\n"
+			host.runOutputs[fakeRunKey("system_profiler", "SPEthernetDataType")] = "BSD name: en0\n"
+			facts := buildPlannedCoreFacts(s, nil, coreQueryRoots(tc.queries), nil)
+			var reports []string
+			for _, call := range host.runCalls {
+				if call.name == "system_profiler" {
+					reports = append(reports, call.args...)
+				}
+			}
+			if !slices.Equal(reports, tc.wantReports) {
+				t.Errorf("profiler reports = %v, want %v", reports, tc.wantReports)
+			}
+			tree := Collection(facts)
+			if slices.Contains(tc.queries, "virtual") && tree["virtual"] != "vmware" {
+				t.Errorf("virtual = %v, want vmware", tree["virtual"])
+			}
+			if slices.Contains(tc.wantReports, "SPSoftwareDataType") {
+				want := map[string]any{"model_identifier": "VMware7,1", "system_version": "FixtureOS", "bsd_name": "en0"}
+				if !reflect.DeepEqual(tree["system_profiler"], want) {
+					t.Errorf("system_profiler = %v, want %v", tree["system_profiler"], want)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkCoreDiscoveryScope(b *testing.B) {
 	for _, mode := range []struct {
 		name    string
@@ -91,6 +138,47 @@ func BenchmarkCoreDiscoveryScope(b *testing.B) {
 			for b.Loop() {
 				s, _ := scopedCoreFixture(b)
 				buildPlannedCoreFacts(s, nil, roots, nil)
+			}
+		})
+	}
+}
+
+func TestCoreScopeLiteralAndRootedWildcardSkipUnrelatedProbes(t *testing.T) {
+	for _, tc := range []struct{ platform, query string }{
+		{"darwin", "os.name"}, {"linux", "networking.hostname"}, {"darwin", "networking.hostname"}, {"linux", "os.*"},
+	} {
+		t.Run(tc.platform+"/"+tc.query, func(t *testing.T) {
+			s, host := scopedCoreFixture(t)
+			host.platform = tc.platform
+			buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{tc.query}), nil)
+			for _, call := range host.runCalls {
+				if call.name == "system_profiler" || call.name == "dhcpcd" || call.name == "ipconfig" || call.name == "virt-what" {
+					t.Errorf("unrelated command %q", call.name)
+				}
+			}
+			if hostReadFileMatching(host, "/var/lib/dpkg/status") {
+				t.Fatal("unrelated package inventory")
+			}
+		})
+	}
+}
+
+func TestWindowsScopedInventorySelectsOnlyContributingProbes(t *testing.T) {
+	for _, tc := range []struct{ query, unrelated string }{
+		{"packages.registry", "Get-AppxPackage"}, {"packages.appx.0.name", "Get-ItemProperty"},
+		{"dmi.manufacturer", "computersystemproduct"}, {"dmi.product.uuid", "bios"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			s, h := scopedCoreFixture(t)
+			h.platform = "windows"
+			buildPlannedCoreFacts(s, nil, coreQueryRoots([]string{tc.query}), nil)
+			if len(h.runCalls) == 0 {
+				t.Fatal("requested probe was skipped")
+			}
+			for _, c := range h.runCalls {
+				if strings.Contains(strings.ToLower(strings.Join(c.args, " ")), strings.ToLower(tc.unrelated)) {
+					t.Errorf("ran unrelated probe for %s", tc.query)
+				}
 			}
 		})
 	}

@@ -28,7 +28,7 @@ func TestDiscover_gatesDisabledRegisteredResolvers(t *testing.T) {
 		{"descendant", "audit.node.hidden", 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			redirectCacheDir(t)
+			_, defaults := cacheDefaults(t)
 			config := filepath.Join(t.TempDir(), "facts.conf")
 			contents := fmt.Appendf(nil, `facts : { disable : [%q, "packages"], ttls : [{"audit.node":"1 hour"}] }
 fact-groups : { audit_group : ["audit.node"] }`, test.disable)
@@ -36,7 +36,7 @@ fact-groups : { audit_group : ["audit.node"] }`, test.disable)
 				t.Fatal(err)
 			}
 			calls := 0
-			eng, err := New(WithConfigFile(config), WithCache(), WithCacheNamespace("fixture"),
+			eng, err := New(defaults, WithConfigFile(config), WithCache(), WithCacheNamespace("fixture"),
 				WithFact("audit.node", func(context.Context) (any, error) {
 					calls++
 					return map[string]any{"public": "visible", "hidden": "omitted"}, nil
@@ -125,13 +125,13 @@ func TestDiscover_filenameCachePreservesNumericTypes(t *testing.T) {
 			if test.filename == "numeric.sh" && (runtime.GOOS == "windows" || runtime.GOOS == "plan9") {
 				t.Skip("requires a POSIX shell")
 			}
-			redirectCacheDir(t)
+			_, defaults := cacheDefaults(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, test.filename)
 			if err := os.WriteFile(path, []byte(test.wire), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			eng, err := New(WithExternalDirs(dir), WithCache(), WithConfigFile(writeTTLConfig(t, test.filename)))
+			eng, err := New(defaults, WithExternalDirs(dir), WithCache(), WithConfigFile(writeTTLConfig(t, test.filename)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,8 +173,8 @@ func TestDiscover_indexedDisablePreservesPositions(t *testing.T) {
 ttls : [{"services.json" : "1 hour"}] }`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	redirectCacheDir(t)
-	eng, err := New(WithExternalDirs(d), WithConfigFile(config), WithCache())
+	_, defaults := cacheDefaults(t)
+	eng, err := New(defaults, WithExternalDirs(d), WithConfigFile(config), WithCache())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,8 +363,8 @@ func TestDiscover_registeredCycles(t *testing.T) {
 		"typed":   []any{typedMap, &typedMap},
 		"mixed":   mixed,
 	}
-	redirectCacheDir(t)
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
+	_, defaults := cacheDefaults(t)
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) { return value, nil }),
 		WithFact("invalid", func(context.Context) (any, error) { return invalid, nil }))
 	if err != nil {
@@ -421,7 +421,7 @@ func TestDiscover_registeredCycles(t *testing.T) {
 }
 
 func TestDiscover_appliesDisableAndSelectionToCancelledSnapshot(t *testing.T) {
-	cache := redirectCacheDir(t)
+	cache, defaults := cacheDefaults(t)
 	conf := filepath.Join(t.TempDir(), "facts.conf")
 	err := os.WriteFile(conf, []byte(`facts : {
 		disable : ["sample.private", "sample.array.0"]
@@ -433,7 +433,7 @@ func TestDiscover_appliesDisableAndSelectionToCancelledSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sourceErr := errors.New("fixture resolver failed")
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
 		WithFact("sample", func(context.Context) (any, error) {
 			return map[string]any{"public": "ok", "private": "blocked", "array": []any{"masked", "visible"}}, nil
 		}),
@@ -469,7 +469,7 @@ func TestDiscover_appliesQueryAfterExternalCancellation(t *testing.T) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
 		t.Skip("requires a POSIX shell")
 	}
-	cache := redirectCacheDir(t)
+	cache, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "z.txt"), []byte("sample=ready\nunrelated=unused\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -482,7 +482,7 @@ exec sleep 10
 	}
 	ready := filepath.Join(t.TempDir(), "ready")
 	t.Setenv("FACTS_TEST_READY_FILE", ready)
-	eng, err := New(WithCache(), WithExternalDirs(dir), WithConfigFile(writeTTLConfig(t, "z.txt")))
+	eng, err := New(defaults, WithCache(), WithExternalDirs(dir), WithConfigFile(writeTTLConfig(t, "z.txt")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,11 +524,11 @@ func TestDiscover_cachesCompleteExternalSourceByFilename(t *testing.T) {
 			if fixture.name == "source.sh" && (runtime.GOOS == "windows" || runtime.GOOS == "plan9") {
 				t.Skip("requires a POSIX shell")
 			}
-			cache := redirectCacheDir(t)
+			cache, defaults := cacheDefaults(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, fixture.name)
 			conf := writeTTLConfig(t, fixture.name)
-			eng, err := New(WithCache(), WithExternalDirs(dir), WithConfigFile(conf))
+			eng, err := New(defaults, WithCache(), WithExternalDirs(dir), WithConfigFile(conf))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -568,7 +568,7 @@ func TestDiscover_cachesCompleteExternalSourceByFilename(t *testing.T) {
 }
 
 func TestDiscover_filenameCacheKeepsSourcesSeparateDuringProjection(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	parent := filepath.Join(dir, "z.json")
 	child := filepath.Join(dir, "a.json")
@@ -580,7 +580,7 @@ func TestDiscover_filenameCacheKeepsSourcesSeparateDuringProjection(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	eng, err := New(WithCache(), WithExternalDirs(dir), WithConfigFile(writeTTLConfig(t, "z.json")))
+	eng, err := New(defaults, WithCache(), WithExternalDirs(dir), WithConfigFile(writeTTLConfig(t, "z.json")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,12 +604,12 @@ func TestDiscover_filenameCacheKeepsSourcesSeparateDuringProjection(t *testing.T
 }
 
 func TestDiscover_structuredWinnerAcrossSnapshotViews(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "source.json"), []byte(`{"sample":{"origin":"external"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	eng, err := New(WithExternalDirs(dir), WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
+	eng, err := New(defaults, WithExternalDirs(dir), WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) {
 			return map[string]any{"origin": "registered", "losing_key": true}, nil
 		}))
@@ -780,5 +780,57 @@ func TestDiscover_typedRowFields(t *testing.T) {
 	}
 	if rows[0]["Label"] != "hidden" {
 		t.Error("registered row was modified")
+	}
+}
+
+func TestDiscover_nestedScalarReplacesLowerPriorityMap(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, dir, "source.json", `{"os.fixture.field":"external"}`)
+	eng, err := New(WithExternalDirs(dir), WithFact("os.fixture", func(context.Context) (any, error) {
+		return map[string]any{"field": map[string]any{"stale": true}}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "os.fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value("os.fixture.field"); got != "external" || err != nil {
+		t.Errorf("field = %#v, %v", got, err)
+	}
+}
+
+func TestAs_normalizesMixedMapsInTypedRows(t *testing.T) {
+	type mixedRow map[any]any
+	rows := [1]map[string]any{{"data": mixedRow{1: "one"}}}
+	eng, err := New(WithFact("path", func(context.Context) (any, error) { return rows, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := eng.Discover(t.Context(), "path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := snap.Value("path.0.data.1"); got != "one" || err != nil {
+		t.Errorf("mixed row lookup = %v, %v", got, err)
+	}
+	got, err := As[[]map[string]map[string]string](snap, "path")
+	if err != nil || len(got) != 1 || got[0]["data"]["1"] != "one" {
+		t.Errorf("rows = %#v, %v", got, err)
+	}
+}
+
+func TestDiscoverLiteralRetainsStructuredSiblings(t *testing.T) {
+	e, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.Discover(t.Context(), "os.name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snap.Value("os.family"); err != nil {
+		t.Fatalf("scoped snapshot lost os.family: %v", err)
 	}
 }

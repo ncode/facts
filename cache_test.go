@@ -21,24 +21,23 @@ import (
 	"github.com/ncode/facts/internal/engine"
 )
 
-// redirectCacheDir points the engine's persistent-cache location at a temp dir
-// for the duration of the test, so WithCache exercises a real round trip
-// without reading or writing the host's actual fact cache.
-func redirectCacheDir(t *testing.T) string {
+// cacheDefaults points one Engine at a temp persistent-cache location so
+// WithCache exercises a real round trip without process-global mutation.
+func cacheDefaults(t *testing.T) (string, Option) {
 	t.Helper()
 	dir := t.TempDir()
-	original := engine.DefaultCachePath
-	engine.DefaultCachePath = func() string { return dir }
-	t.Cleanup(func() { engine.DefaultCachePath = original })
-	return dir
+	return dir, func(cfg *engine.EngineConfig) error {
+		cfg.Defaults = &engine.DiscoveryDefaults{CachePath: dir}
+		return nil
+	}
 }
 
 func TestWithCache_logsInvalidTTLUnitThroughDiscovery(t *testing.T) {
-	cacheDir := redirectCacheDir(t)
+	cacheDir, defaults := cacheDefaults(t)
 	config := writeTestFile(t, t.TempDir(), "facts.conf", `facts: { ttls: [{"facterversion": "1 fortnight"}] }`)
 	var diagnostics bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&diagnostics, nil))
-	eng, err := New(WithConfigFile(config), WithCache(), WithLogger(logger))
+	eng, err := New(defaults, WithConfigFile(config), WithCache(), WithLogger(logger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +57,11 @@ func TestWithCache_logsInvalidTTLUnitThroughDiscovery(t *testing.T) {
 }
 
 func TestWithCache_namedHitSkipsResolverAndPreservesTypes(t *testing.T) {
-	cacheDir := redirectCacheDir(t)
+	cacheDir, defaults := cacheDefaults(t)
 	want := map[string]any{"values": []any{int64(9007199254740993), uint64(math.MaxUint64), float64(1), int32(2), []string{"one"}}}
 	calls := 0
 	refreshErr := errors.New("unavailable")
-	eng, err := New(WithConfigFile(writeTTLConfig(t, "audit_cache")), WithCache(), WithCacheNamespace("fixture"),
+	eng, err := New(defaults, WithConfigFile(writeTTLConfig(t, "audit_cache")), WithCache(), WithCacheNamespace("fixture"),
 		WithFact("audit_cache", func(context.Context) (any, error) {
 			calls++
 			if calls > 1 {
@@ -158,10 +157,10 @@ func cachingResolver(value string) func(context.Context) (any, error) {
 }
 
 func TestWithCache_isolatesIndependentResolvers(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	conf := writeTTLConfig(t, "sample")
 	for _, want := range []string{"first", "second"} {
-		eng, err := New(WithCache(), WithConfigFile(conf), WithFact("sample", cachingResolver(want)))
+		eng, err := New(defaults, WithCache(), WithConfigFile(conf), WithFact("sample", cachingResolver(want)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +175,7 @@ func TestWithCache_isolatesIndependentResolvers(t *testing.T) {
 	for _, want := range []string{"concurrent-first", "concurrent-second"} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()
-			eng, err := New(WithCache(), WithCacheNamespace(want), WithConfigFile(conf), WithFact("sample", cachingResolver(want)))
+			eng, err := New(defaults, WithCache(), WithCacheNamespace(want), WithConfigFile(conf), WithFact("sample", cachingResolver(want)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +191,7 @@ func TestWithCache_isolatesIndependentResolvers(t *testing.T) {
 }
 
 func TestWithCache_namespaceAndCLICachesAreSeparate(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.txt")
 	conf := writeTTLConfig(t, "fixture_role")
@@ -203,7 +202,7 @@ func TestWithCache_namespaceAndCLICachesAreSeparate(t *testing.T) {
 		}
 	}
 	write("library")
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf), WithExternalDirs(dir))
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf), WithExternalDirs(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +242,7 @@ func TestWithCache_namespaceAndCLICachesAreSeparate(t *testing.T) {
 func TestWithCache_discardsLegacyEC2MetadataGroup(t *testing.T) {
 	for _, query := range [][]string{nil, {"ec2_metadata.iam.info"}} {
 		t.Run(fmt.Sprint(query), func(t *testing.T) {
-			dir := redirectCacheDir(t)
+			dir, defaults := cacheDefaults(t)
 			conf := filepath.Join(t.TempDir(), "facts.conf")
 			err := os.WriteFile(conf, []byte(`fact-groups : { inventory : [ec2_metadata, fixture_sibling] }
 facts : { ttls : [ {"inventory" : "30 days"} ] }`), 0o600)
@@ -256,7 +255,7 @@ facts : { ttls : [ {"inventory" : "30 days"} ] }`), 0o600)
 				},
 				"fixture_sibling": "cached",
 			})
-			eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
+			eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
 				WithFact("fixture_sibling", cachingResolver("fresh")),
 				WithFact("ec2_metadata", func(context.Context) (any, error) {
 					return map[string]any{"iam": map[string]any{"info": "fresh"}}, nil
@@ -282,10 +281,10 @@ facts : { ttls : [ {"inventory" : "30 days"} ] }`), 0o600)
 // contract: opting in with WithCache and a TTL'd group causes Discover to
 // persist the freshly resolved fact to the cache directory.
 func TestWithCache_persistsResolvedFactToDisk(t *testing.T) {
-	dir := redirectCacheDir(t)
+	dir, defaults := cacheDefaults(t)
 	conf := writeTTLConfig(t, "demo")
 
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf), WithFact("demo", cachingResolver("fresh")))
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf), WithFact("demo", cachingResolver("fresh")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,12 +302,12 @@ func TestWithCache_persistsResolvedFactToDisk(t *testing.T) {
 // freshly resolved one. A different resolver value makes the substitution
 // observable.
 func TestWithCache_sharesOnlyCompatibleNamespacedEntries(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	conf := writeTTLConfig(t, "demo")
 	dir := t.TempDir()
 	run := func(namespace, source, want string, useCache, external bool) {
 		t.Helper()
-		options := []Option{WithCacheNamespace(namespace), WithConfigFile(conf), WithFact("demo", cachingResolver(source))}
+		options := []Option{defaults, WithCacheNamespace(namespace), WithConfigFile(conf), WithFact("demo", cachingResolver(source))}
 		if useCache {
 			options = append(options, WithCache())
 		}
@@ -338,11 +337,11 @@ func TestWithCache_sharesOnlyCompatibleNamespacedEntries(t *testing.T) {
 }
 
 func TestWithCache_selectsQueriedFactsThroughEngineCachePath(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	conf := writeTTLConfig(t, "demo")
 	newEngine := func(value string) *Engine {
 		t.Helper()
-		eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
+		eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(conf),
 			WithFact("demo", func(context.Context) (any, error) {
 				return map[string]any{"child": value}, nil
 			}),
@@ -369,7 +368,7 @@ func TestWithCache_selectsQueriedFactsThroughEngineCachePath(t *testing.T) {
 }
 
 func TestWithCache_roundTripsExactIntegers(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	type numbers struct {
 		Signed   int64
 		Unsigned uint64
@@ -377,7 +376,7 @@ func TestWithCache_roundTripsExactIntegers(t *testing.T) {
 	}
 	want := numbers{math.MinInt64, math.MaxUint64, 1.25}
 	const large = int64(9007199254740993)
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) {
 			return map[string]any{"nested": want, "scalar": large}, nil
 		}))
@@ -399,13 +398,13 @@ func TestWithCache_roundTripsExactIntegers(t *testing.T) {
 }
 
 func TestWithCache_preservesNamedExternalValues(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "source.yaml")
 	if err := os.WriteFile(path, []byte("sample:\n  1: [1.0, before]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithExternalDirs(dir),
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithExternalDirs(dir),
 		WithConfigFile(writeTTLConfig(t, "sample")))
 	if err != nil {
 		t.Fatal(err)
@@ -428,7 +427,7 @@ func TestWithCache_preservesNamedExternalValues(t *testing.T) {
 }
 
 func TestWithCache_filenameTTLControlsSourceFreshness(t *testing.T) {
-	cacheDir := redirectCacheDir(t)
+	cacheDir, defaults := cacheDefaults(t)
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.json")
 	conf := filepath.Join(t.TempDir(), "facts.conf")
@@ -438,7 +437,7 @@ func TestWithCache_filenameTTLControlsSourceFreshness(t *testing.T) {
 		if err := os.WriteFile(conf, config, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithExternalDirs(dir), WithConfigFile(conf))
+		eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithExternalDirs(dir), WithConfigFile(conf))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,9 +480,9 @@ func TestWithCache_filenameTTLControlsSourceFreshness(t *testing.T) {
 }
 
 func TestWithCache_returnsRegisteredValuesWithoutAJSONRepresentation(t *testing.T) {
-	redirectCacheDir(t)
+	_, defaults := cacheDefaults(t)
 	want := map[any]any{1: "one"}
-	eng, err := New(WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
+	eng, err := New(defaults, WithCache(), WithCacheNamespace("fixture"), WithConfigFile(writeTTLConfig(t, "sample")),
 		WithFact("sample", func(context.Context) (any, error) { return want, nil }))
 	if err != nil {
 		t.Fatal(err)

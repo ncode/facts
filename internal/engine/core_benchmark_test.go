@@ -1,15 +1,85 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 )
 
 func BenchmarkCoreFacts(b *testing.B) {
+	b.Run("cold-session", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = CoreFacts(NewSessionContext(b.Context()), nil)
+		}
+	})
+	b.Run("warm-session", func(b *testing.B) {
+		s := NewSessionContext(b.Context())
+		_ = CoreFacts(s, nil)
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = CoreFacts(s, nil)
+		}
+	})
+}
+
+type probeTiming struct {
+	calls int
+	total time.Duration
+}
+
+type timedOSHost struct {
+	hostOS
+	timings map[string]probeTiming
+}
+
+func (h *timedOSHost) record(name string, start time.Time) {
+	metric := h.timings[name]
+	metric.calls++
+	metric.total += time.Since(start)
+	h.timings[name] = metric
+}
+
+func (h *timedOSHost) run(ctx context.Context, name string, args ...string) string {
+	label := filepath.Base(name)
+	if label == "system_profiler" && len(args) == 1 {
+		switch args[0] {
+		case "SPHardwareDataType":
+			label += ".hardware"
+		case "SPSoftwareDataType":
+			label += ".software"
+		case "SPEthernetDataType":
+			label += ".ethernet"
+		}
+	}
+	defer h.record(label, time.Now())
+	return h.hostOS.run(ctx, name, args...)
+}
+
+func (h *timedOSHost) kernelRelease(ctx context.Context) string {
+	defer h.record("kernel-release", time.Now())
+	return h.hostOS.kernelRelease(ctx)
+}
+
+func BenchmarkNativeOSNameProbes(b *testing.B) {
+	host := &timedOSHost{hostOS: osHost{}, timings: make(map[string]probeTiming)}
+	roots := coreQueryRoots([]string{"os.name"})
+	var facts []ResolvedFact
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = CoreFacts(testSession, nil)
+		s := NewSessionContext(b.Context())
+		s.host = host
+		facts = buildPlannedCoreFacts(s, nil, roots, nil)
+	}
+	if !slices.ContainsFunc(facts, func(f ResolvedFact) bool { return f.Name == "os.name" && f.Value != nil }) {
+		b.Fatal("OS name did not resolve")
+	}
+	for name, metric := range host.timings {
+		b.ReportMetric(float64(metric.calls)/float64(b.N), name+"-calls/op")
+		b.ReportMetric(float64(metric.total.Nanoseconds())/float64(b.N), name+"-ns/op")
 	}
 }
 

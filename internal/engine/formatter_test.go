@@ -247,6 +247,28 @@ func TestFormatJSON_userQueriesUseOriginalQueryKeys(t *testing.T) {
 	}
 }
 
+func TestFormatJSONDeepAndCyclicSequences(t *testing.T) {
+	cycle := make([]any, 1)
+	cycle[0] = cycle
+	var deep any = map[any]any{1: "entry"}
+	for range 32 {
+		deep = []any{deep}
+	}
+	for _, tc := range []struct {
+		value any
+		valid bool
+	}{{deep, true}, {cycle, false}} {
+		p := NewProjection([]ResolvedFact{{Name: "rows", Value: tc.value}}, false)
+		got, err := FormatJSON(p)
+		if tc.valid && (err != nil || !strings.Contains(got, `"1": "entry"`)) {
+			t.Errorf("deep sequence = %q, %v", got, err)
+		}
+		if !tc.valid && (err == nil || got != "") {
+			t.Errorf("cyclic sequence = %q, %v", got, err)
+		}
+	}
+}
+
 func TestFormatJSON_userQueriesRenderStructuredEdgeValues(t *testing.T) {
 	facts := []ResolvedFact{
 		{Name: "networking", Value: map[string]any{"ip6": "::1", "maybe": nil}, UserQuery: "networking"},
@@ -1005,5 +1027,28 @@ func TestFormatJSONNestedMixedKeys(t *testing.T) {
 }`
 	if got != want {
 		t.Fatalf("JSON = %s, want %s", got, want)
+	}
+}
+
+func TestFormatJSON_normalizesNamedMixedMapInTypedRows(t *testing.T) {
+	type row map[any]string
+	rows := []row{{1: "first"}}
+	format := func() (string, error) {
+		return FormatJSON(NewProjection([]ResolvedFact{{Name: "items", Value: rows}}, false))
+	}
+	if got, err := format(); err != nil || !strings.Contains(got, `"1": "first"`) {
+		t.Fatalf("named map output = %q, %v", got, err)
+	}
+	rows[0]["1"] = "collision"
+	if got, err := format(); err == nil || got != "" {
+		t.Errorf("collision output = %q, %v", got, err)
+	}
+}
+
+func TestRewriteLegacyKeysGreedyMatch(t *testing.T) {
+	const line = "    \"日本語\" => \"a\\\" => b\"\n    \"\" => 2\n    plain\n"
+	want := "    日本語\" => \"a\\ => b\"\n     => 2\n    plain\n"
+	if got := rewriteLegacyKeys(line, false, -1); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

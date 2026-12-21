@@ -6,7 +6,7 @@ COUNT ?= 5
 
 LIMACTL ?= limactl
 LIMA_INSTANCE_PREFIX ?= facts
-LIMA_GO_VERSION ?= 1.26.5
+LIMA_GO_VERSION ?= $(shell awk '$$1 == "go" {print $$2; exit}' go.mod)
 LIMA_GO_SERIES ?= 1.26
 LIMA_GOARCH ?= arm64
 LIMA_CPUS ?= 6
@@ -188,9 +188,12 @@ lima-dev-bootstrap: lima-dev-start
 		esac; \
 		go_ok=0; \
 		if command -v go >/dev/null 2>&1; then \
-			go_version="$$(go version)"; \
+			go_version="$$(go env GOVERSION)"; \
 			case "$$go_version" in \
-				*"go$(LIMA_GO_SERIES)."*) printf "%s\n" "$$go_version"; go_ok=1 ;; \
+				go$(LIMA_GO_SERIES).*) \
+					if printf "%s\n" "go$(LIMA_GO_VERSION)" "$$go_version" | sort -V -C; then \
+						printf "%s\n" "$$go_version"; go_ok=1; \
+					fi ;; \
 			esac; \
 		fi; \
 		if [ "$$go_ok" = 1 ]; then \

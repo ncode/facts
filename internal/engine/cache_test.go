@@ -197,12 +197,11 @@ func TestDiscover_disabledFactIsNotServedFromFreshCache(t *testing.T) {
 	if err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "networking.hostname", Value: "cached-host"}}, "", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	oldDefaultCachePath := DefaultCachePath
-	DefaultCachePath = func() string { return cacheDir }
-	t.Cleanup(func() { DefaultCachePath = oldDefaultCachePath })
+	defaults := DiscoveryDefaults{CachePath: cacheDir}
 
 	eng, err := NewEngine(EngineConfig{
 		UseCache:      true,
+		Defaults:      &defaults,
 		ConfigLoaded:  true,
 		Config:        Config{TTLs: ttls},
 		ExtraDisabled: []string{"networking.hostname"},
@@ -222,13 +221,12 @@ func TestDiscover_disabledFactIsNotServedFromFreshCache(t *testing.T) {
 
 func TestDiscover_prunedSubfactIsNotCached(t *testing.T) {
 	cacheDir := t.TempDir()
-	oldDefaultCachePath := DefaultCachePath
-	DefaultCachePath = func() string { return cacheDir }
-	t.Cleanup(func() { DefaultCachePath = oldDefaultCachePath })
+	defaults := DiscoveryDefaults{CachePath: cacheDir}
 
 	eng, err := NewEngine(EngineConfig{
 		UseCache:       true,
 		CacheNamespace: "fixture",
+		Defaults:       &defaults,
 		ConfigLoaded:   true,
 		Config: Config{
 			Disabled: []string{"fixture_os.release"},
@@ -372,19 +370,12 @@ func TestWarnCacheWriteFailureIgnoresNonPermissionErrors(t *testing.T) {
 	}
 }
 
-func TestFactCache_cacheFactsWarnsWhenCacheFileCannotBeWrittenLikeRubyCacheManager(t *testing.T) {
-	dir := t.TempDir()
-	originalWriteFile := cacheWriteFile
-	cacheWriteFile = func(string, []byte, os.FileMode) error { return os.ErrPermission }
-	t.Cleanup(func() {
-		cacheWriteFile = originalWriteFile
-	})
+func TestWarnCacheWriteFailureWarnsForPermissionErrors(t *testing.T) {
 	warnings := []string{}
 	logger := captureLogger(nil, &warnings, nil)
-	cache := NewFactCache(dir, []FactTTL{{Fact: "operating system", TTL: "1 hour"}}, nil, logger)
 
-	if err := cache.applyNamedCache(t.Context(), []ResolvedFact{{Name: "os", Value: "Ubuntu", Type: "core"}}, "", false, nil); err != nil {
-		t.Fatalf("CacheFacts() err = %v, want nil", err)
+	if !warnCacheWriteFailure(os.ErrPermission, logger) {
+		t.Fatal("warnCacheWriteFailure(os.ErrPermission) = false, want true")
 	}
 
 	if len(warnings) != 1 {

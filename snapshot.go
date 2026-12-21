@@ -59,9 +59,12 @@ func As[T any](s *Snapshot, query string) (T, error) {
 	if err != nil {
 		return zero, err
 	}
-	jsonReady, err := engine.JSONValue(value)
-	if err != nil {
-		return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
+	jsonReady := value
+	if !plainJSON(value, 0) {
+		jsonReady, err = engine.JSONValue(value)
+		if err != nil {
+			return zero, fmt.Errorf("fact %q: encode canonical value: %w", query, err)
+		}
 	}
 	encoded, err := json.Marshal(jsonReady)
 	if err != nil {
@@ -80,4 +83,37 @@ func As[T any](s *Snapshot, query string) (T, error) {
 		return zero, fmt.Errorf("fact %q: decode into %T: %w", query, zero, err)
 	}
 	return out, nil
+}
+
+// plainJSON recognizes values that encoding/json can consume directly. Deep or
+// cyclic input falls back to the normalizer and its cycle checks.
+func plainJSON(value any, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	switch v := value.(type) {
+	case nil, bool, string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
+		return true
+	case map[string]any:
+		for _, child := range v {
+			if !plainJSON(child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if !plainJSON(child, depth+1) {
+				return false
+			}
+		}
+	case []map[string]any:
+		for _, row := range v {
+			if !plainJSON(row, depth+1) {
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	return true
 }

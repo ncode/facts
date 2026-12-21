@@ -220,7 +220,8 @@ jobs:
             export PATH=/usr/local/go/bin:$PATH
             export GOFLAGS=-buildvcs=false
             go version
-            go test -timeout 25m . ./internal/engine ./internal/app ./tests/acceptance
+            # Concurrent discovery suites contend for probe deadlines on this guest.
+            go test -p 1 -timeout 25m . ./internal/engine ./internal/app ./tests/acceptance
             go build -o /tmp/facts ./cmd/facts
             sh tools/dragonfly-release-gate.sh /tmp/facts
 

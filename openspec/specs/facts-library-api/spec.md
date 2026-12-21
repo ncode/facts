@@ -319,7 +319,7 @@ An Engine with a configured logger SHALL report an unsupported cache TTL unit at
 
 ### Requirement: Literal roots constrain core discovery
 
-For literal queries the planner SHALL select only core descriptors that emit a requested root. A missing or operator-supplied root SHALL NOT widen core discovery. Requests with wildcards or no query SHALL retain conservative discovery.
+For literal queries the planner SHALL select only core descriptors that emit a requested root. A missing or operator-supplied root SHALL NOT widen core discovery. Wildcards within a known literal root SHALL retain all descriptors that emit that root. Ambiguous root patterns and requests without queries SHALL retain conservative discovery.
 
 #### Scenario: Mixed known and unknown roots
 
@@ -344,3 +344,105 @@ As SHALL return an error and the zero destination value when a source sequence h
 
 - **WHEN** an array inside a struct, map, pointer or sequence has an incorrect dimension
 - **THEN** the entire decode fails and reports the affected fact and nested location
+
+### Requirement: Typed rows and nested fact winners
+
+A higher-priority scalar or sequence SHALL be eligible to replace a lower-priority map at the same nested path. Machine conversion SHALL normalize mixed-key maps nested in supported typed maps and sequences.
+
+#### Scenario: External scalar replaces a registered field
+
+- **WHEN** a registered map contains a nested object and an external dotted fact defines a scalar at that path
+- **THEN** lookup returns the external scalar
+
+#### Scenario: Decode a typed row with a mixed-key child
+
+- **WHEN** a registered array contains a string-keyed row with a mixed-key child
+- **THEN** a typed view returns the child under its normalized keys
+
+#### Scenario: An explicit ancestor already supplies a field
+
+- **WHEN** an external map is collected before a registered dotted fact targeting an existing field
+- **THEN** the external field keeps its value and the registered source can still add missing siblings
+
+#### Scenario: Address and mask a named mixed-key row
+
+- **WHEN** a dotted lookup reaches a named map with interface keys
+- **THEN** an exact string key wins and a unique string representation can select a non-string key
+- **AND** disabling that path removes matching fields from the returned parent
+
+#### Scenario: A typed row implements custom serialization
+
+- **WHEN** an addressable row implements a JSON marshaler on its pointer receiver
+- **THEN** machine conversion preserves its custom JSON representation
+
+### Requirement: Bounded work for independent subtree replacements
+
+Replacing an assembled subtree SHALL invalidate only ranks below that path and preserve independent siblings and ancestor ownership.
+
+#### Scenario: Independent parents
+
+- **WHEN** external facts replace many registered subtrees
+- **THEN** each replacement retains its value and the work for one replacement is independent of unrelated parents
+
+#### Scenario: Later nested writes
+
+- **WHEN** a replacement is followed by a dotted write
+- **THEN** obsolete descendant ranks cannot affect the result and the new ancestor governs precedence
+
+### Requirement: Path-aware probe selection
+
+The scheduler SHALL avoid unrelated core categories for a wildcard inside a known root and avoid system inventory and interface probes for eligible literal OS name and hostname outputs. Full discovery, scoped snapshot contents and output selection SHALL preserve their existing semantics.
+
+#### Scenario: Simple literals
+
+- **WHEN** the CLI requests only a macOS OS name or a supported short hostname
+- **THEN** the returned scalar matches full discovery without unrelated profiler or interface probes
+
+#### Scenario: Mixed and ambiguous queries
+
+- **WHEN** a request contains multiple roots or a wildcard in its root
+- **THEN** all contributing descriptors remain eligible
+
+#### Scenario: Structured overrides and caching
+
+- **WHEN** an operator supplies competing roots or configures a persistent cache
+- **THEN** the visible winner and cache contents agree with full resolution
+
+### Requirement: Lower allocation cost for large structured views
+
+Typed decode and legacy rendering SHALL preserve isolation and existing output for large structured facts while reducing avoidable normalization or text rewriting.
+
+#### Scenario: Ordinary typed rows
+
+- **WHEN** a caller decodes a sequence of string-keyed records
+- **THEN** the decoded values and numeric precision match the existing typed view
+
+#### Scenario: Custom and mixed data
+
+- **WHEN** a value uses custom marshaling or contains mixed keys
+- **THEN** isolation, duplicate detection and error behavior remain intact
+
+#### Scenario: Legacy text
+
+- **WHEN** a nested value contains quoted keys, escaped backslashes, newlines or formatting delimiters
+- **THEN** plain and colored output retain their established byte sequences
+
+### Requirement: Scope macOS System Profiler discovery to its consumers
+
+On macOS the core planner SHALL collect System Profiler reports only for a selected profiler root, full or conservative discovery, or a requested fact that consumes the report.
+
+#### Scenario: An OS name query
+
+- **WHEN** a caller requests only `os.name`
+- **THEN** the CLI and library MUST return the same OS name as full discovery without invoking the hardware, software or Ethernet System Profiler commands
+
+#### Scenario: Profiler results remain available
+
+- **WHEN** a full discovery, wildcard fallback, or a literal `system_profiler` root or descendant requires the profiler category
+- **THEN** the planner MUST preserve its available values from all three reports
+
+#### Scenario: Virtualization shares hardware data
+
+- **WHEN** virtualization and OS name are requested together on macOS
+- **THEN** hardware discovery MUST remain available without running the unrelated software or Ethernet reports
+- **AND** requesting profiler facts in the same discovery MUST reuse the hardware report

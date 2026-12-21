@@ -62,6 +62,14 @@ func currentLinuxUptimeInfo(s *Session, now func() time.Time, docker bool) uptim
 }
 
 func currentPosixUptime(s *Session, now func() time.Time) uptimeInfo {
+	if host, ok := s.host.(interface{ nativeUptime() (time.Duration, error) }); ok {
+		if uptime, err := host.nativeUptime(); err == nil && uptime >= 0 {
+			if s.goos() == "dragonfly" {
+				return dragonFlyUptime(s, now(), uptime)
+			}
+			return uptimeInfo{Duration: uptime, Known: true}
+		}
+	}
 	if uptime := uptimeFromProc(s.readFile); uptime > 0 {
 		return uptimeInfo{Duration: uptime, Known: true}
 	}
@@ -75,6 +83,20 @@ func currentPosixUptime(s *Session, now func() time.Time) uptimeInfo {
 		}
 	}
 	return uptimeInfo{}
+}
+
+func dragonFlyUptime(s *Session, current time.Time, elapsed time.Duration) uptimeInfo {
+	if current.Add(-elapsed).Unix() >= 0 {
+		return uptimeInfo{Duration: elapsed, Known: true}
+	}
+	// Some guests report a pre-epoch boot even from CLOCK_UPTIME. Init starts
+	// during boot and has an independent creation timestamp.
+	out := s.commandOutput("env", "TZ=UTC0", "ps", "-p", "1", "-o", "lstart=")
+	start, err := time.Parse(time.ANSIC, strings.TrimSpace(out))
+	if err != nil || start.Unix() < 0 || start.After(current) {
+		return uptimeInfo{}
+	}
+	return uptimeInfo{Duration: current.Sub(start), Known: true}
 }
 
 func currentWindowsUptime(s *Session) uptimeInfo {
