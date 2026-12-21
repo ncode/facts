@@ -185,6 +185,7 @@ func cloneBoolMap(in map[string]bool) map[string]bool {
 func cloneConfig(in Config) Config {
 	in.Disabled = slices.Clone(in.Disabled)
 	in.ExternalDirs = slices.Clone(in.ExternalDirs)
+	in.FacterOverrides = slices.Clone(in.FacterOverrides)
 	in.TTLs = slices.Clone(in.TTLs)
 	in.FactGroups = cloneFactGroups(in.FactGroups)
 	return in
