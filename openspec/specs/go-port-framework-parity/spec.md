@@ -157,13 +157,15 @@ Persistent cache reads SHALL preserve the exact mathematical value of JSON integ
 
 ### Requirement: Filename TTLs cache a complete external source
 
+The following TTL rules apply to static files and built-in execution. Custom executors MUST bypass filename and named cache reads and writes for their executable sources, including when a namespace is configured.
+
 With caching enabled, a configured filename TTL SHALL reuse all eligible facts from the selected external source while its cache entry is fresh. Source eligibility, precedence, and the current disabled set SHALL apply to hits and misses.
 
 When a fact has both a filename TTL and a named TTL, the filename TTL SHALL control the freshness of the value from that source. A zero filename TTL SHALL disable persistent caching for that source.
 
 #### Scenario: Repeated queries reuse one source evaluation
 
-- **WHEN** a data file or executable emits two fact names and callers query the first then the second within the file's TTL
+- **WHEN** a data file or built-in execution emits two fact names and callers query the first then the second within the file's TTL
 - **THEN** the second result MUST come from the first collection without re-reading file contents or rerunning the executable
 - **AND** the result MUST have the same source precedence as a fresh evaluation
 
@@ -189,6 +191,11 @@ When a fact has both a filename TTL and a named TTL, the filename TTL SHALL cont
 
 - **WHEN** a filename entry expires while its facts also match a longer named TTL
 - **THEN** discovery MUST return the refreshed source values
+
+#### Scenario: Custom executor with a warm filename cache
+- **WHEN** two discoveries select a custom executor for a file with fresh built-in entries
+- **THEN** each discovery MUST invoke the custom executor and leave the built-in entries untouched
+- **AND** eligible static files and unrelated named entries MUST retain their usual cache behavior
 
 ### Requirement: Configuration keys are recognized where they are defined
 
