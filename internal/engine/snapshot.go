@@ -31,12 +31,20 @@ type Snapshot struct {
 }
 
 func newSnapshot(facts []ResolvedFact, log *slog.Logger) *Snapshot {
+	return newSnapshotForMode(facts, log, externalFactLoaderLibrary)
+}
+
+func newSnapshotForMode(facts []ResolvedFact, log *slog.Logger, mode externalFactLoaderMode) *Snapshot {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	facts = cloneFacts(facts)
 	tree, collisions := collectFacts(facts, false)
 	for _, fact := range collisions {
+		if mode == externalFactLoaderLibrary && fact.Type == "external" {
+			log.Error("External fact cannot be added to collection due to a conflicting fact")
+			continue
+		}
 		reportCollectionCollision(log, fact)
 	}
 	return &Snapshot{

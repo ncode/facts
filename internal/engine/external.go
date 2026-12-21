@@ -89,6 +89,7 @@ func (externalFactOSHost) externalFactResolutionRunning() bool {
 }
 
 type externalFactLoader struct {
+	format      ExternalFormat
 	selector    ExternalSelector
 	executor    ExternalExecutor
 	s           *Session
@@ -132,7 +133,7 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 			if l.mode == externalFactLoaderCLI {
 				return nil, err
 			}
-			failures = append(failures, err)
+			failures = append(failures, sourceError("environment", err))
 		} else {
 			facts = append(facts, envFacts...)
 		}
@@ -257,13 +258,24 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				}
 				return nil, nil, err
 			}
-			failures = append(failures, err)
+			switch {
+			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			// Discovery joins the parent error after collecting partial results.
+			case candidate.Kind == ExternalExecutable, candidate.Kind == ExternalPowerShell,
+				errors.Is(err, ErrNullByte), errors.Is(err, ErrExternalFactTooLarge), errors.Is(err, bufio.ErrTooLong):
+				failures = append(failures, sourceError(path, err))
+			default:
+				failures = append(failures, err)
+			}
 			continue
 		}
 		if l.cache != nil {
 			origin, err := filepath.Abs(path)
 			if err != nil {
 				origin = path
+			}
+			if l.strictSource(candidate.Kind) {
+				origin = "json-only:" + origin
 			}
 			for i := range loaded {
 				loaded[i].source = origin
@@ -512,6 +524,9 @@ func (l externalFactLoader) loadSource(source ExternalSource) ([]ResolvedFact, e
 		}
 	}
 	cachePath, ttl := l.cache.externalSourcePath(path, l.blocked)
+	if cachePath != "" && l.strictSource(source.Kind) {
+		cachePath += ".json-only"
+	}
 	var facts []ResolvedFact
 	var cached bool
 	if cachePath != "" {
@@ -690,7 +705,7 @@ func fileReadable(path string) bool {
 // errExternalFactExec marks an executable external fact that failed to run;
 // the CLI path skips these silently while engines surface them as discovery
 // failures.
-var errExternalFactExec = errors.New("executable external fact failed")
+var errExternalFactExec = ErrExternalExecution
 
 func (l externalFactLoader) loadExternalCommandFacts(name, warningName string, args ...string) ([]ResolvedFact, error) {
 	return l.commandFacts(warningName, func(ctx context.Context) ([]byte, []byte, error) {
@@ -707,24 +722,32 @@ func (l externalFactLoader) executeCustom(source ExternalSource) ([]ResolvedFact
 }
 
 func (l externalFactLoader) commandFacts(warningName string, run func(context.Context) ([]byte, []byte, error)) ([]ResolvedFact, error) {
-	ctx, cancel := context.WithTimeout(l.s.Context(), externalFactCommandTimeout)
+	ctx, cancel := context.WithTimeoutCause(l.s.Context(), externalFactCommandTimeout, commandDeadline)
 	defer cancel()
 
 	out, stderr, err := run(ctx)
+	// The first cause survives a parent deadline that expires during cleanup.
+	if errors.Is(err, ErrExternalFactTooLarge) {
+		return nil, fmt.Errorf("%w: %s: %w", errExternalFactExec, warningName, ErrExternalFactTooLarge)
+	}
+	if context.Cause(ctx) == commandDeadline {
+		return nil, fmt.Errorf("%w: %s: %w", errExternalFactExec, warningName, ErrExternalTimeout)
+	}
 	if parentErr := l.s.Context().Err(); parentErr != nil {
 		return nil, fmt.Errorf("execute external fact %s: %w", warningName, parentErr)
 	}
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("%w: %s: %v", errExternalFactExec, warningName, ctx.Err())
-	}
-	if errors.Is(err, ErrExternalFactTooLarge) {
-		return nil, fmt.Errorf("%w: %s: %w", errExternalFactExec, warningName, err)
-	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", errExternalFactExec, warningName, err)
+		return nil, errExternalFactExec
 	}
-	if message := strings.TrimSpace(string(stderr)); message != "" {
-		l.s.warn(fmt.Sprintf("Command %s completed with the following stderr message: %s", warningName, message))
+	if len(bytes.TrimSpace(stderr)) != 0 {
+		if l.mode == externalFactLoaderCLI {
+			l.s.warn(fmt.Sprintf("Command %s completed with the following stderr message: %s", warningName, strings.TrimSpace(string(stderr))))
+		} else {
+			l.s.warn("External command wrote to stderr")
+		}
+	}
+	if l.format == JSONOnly {
+		return strictExternalFacts(out)
 	}
 	if len(out) == 0 {
 		return []ResolvedFact{}, nil
@@ -759,13 +782,16 @@ func runExternalFactCommand(ctx context.Context, name string, args ...string) ([
 }
 
 func captureExternalOutput(ctx context.Context, run func(context.Context, io.Writer, io.Writer) error) ([]byte, []byte, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	cancel := func() { stop(streamOverflow) }
 	stdout := limitedBuffer{limit: externalFactMaxBytes, cancel: cancel}
 	stderr := limitedBuffer{limit: externalFactMaxBytes, cancel: cancel}
 	err := run(ctx, &stdout, &stderr)
-	if stdout.tooLarge || stderr.tooLarge {
+	if context.Cause(ctx) == streamOverflow {
 		err = ErrExternalFactTooLarge
+	} else if ctx.Err() != nil {
+		err = ctx.Err()
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
 }
@@ -779,17 +805,10 @@ func (l externalFactLoader) loadExternalJSONFacts(path string) ([]ResolvedFact, 
 		return nil, err
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := decodeExternalJSON(data)
+	if err != nil {
 		return nil, nil
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil, nil
-	}
-
 	values, ok := value.(map[string]any)
 	if !ok {
 		reportStructuredExternalFactWithoutKeyValueData(l.s, path)
