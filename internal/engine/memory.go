@@ -477,16 +477,17 @@ func probeLinuxMeminfo(s *Session) string {
 }
 
 func parseLinuxMeminfoBytes(input, key string) int {
-	if key == "MemAvailable" {
-		if value := parseLinuxMeminfoValue(input, key); value != 0 {
-			return value
-		}
-		return parseLinuxMeminfoValue(input, "MemFree") + parseLinuxMeminfoValue(input, "Buffers") + parseLinuxMeminfoValue(input, "Cached")
+	value, ok := parseLinuxMeminfoValue(input, key)
+	if ok || key != "MemAvailable" {
+		return value
 	}
-	return parseLinuxMeminfoValue(input, key)
+	free, _ := parseLinuxMeminfoValue(input, "MemFree")
+	buffers, _ := parseLinuxMeminfoValue(input, "Buffers")
+	cached, _ := parseLinuxMeminfoValue(input, "Cached")
+	return free + buffers + cached
 }
 
-func parseLinuxMeminfoValue(input, key string) int {
+func parseLinuxMeminfoValue(input, key string) (int, bool) {
 	want := key + ":"
 	for len(input) > 0 {
 		line := input
@@ -504,11 +505,11 @@ func parseLinuxMeminfoValue(input, key string) int {
 		value, _, _ = strings.Cut(value, "\t")
 		kib, err := strconv.ParseInt(value, 10, 0)
 		if err != nil {
-			return 0
+			return 0, false
 		}
-		return int(kib * 1024)
+		return int(kib * 1024), true
 	}
-	return 0
+	return 0, false
 }
 
 func parseDarwinVMStatAvailableBytes(input string) int {

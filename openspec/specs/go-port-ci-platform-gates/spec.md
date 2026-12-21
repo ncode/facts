@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change close-go-port-release-readiness-gaps. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Windows validation is a blocking CI gate
 The Go port SHALL treat the Windows release gate as a blocking, automated pass/fail criterion.
 
@@ -166,3 +168,50 @@ Facts SHALL keep lab-backed and CI-backed native gates aligned with platform tar
 - **WHEN** local or CI gate scripts select a platform target
 - **THEN** they MUST use a target name present in the shared platform target vocabulary
 
+### Requirement: Rolling Arch release queries
+
+Native tests SHALL enforce the Arch Linux contract. Check key presence before allowing null only for os.release on Linux reporting Archlinux. Keep empty string and missing key failures.
+
+#### Scenario: Native environment
+- **WHEN** the rolling Arch query returns an explicit null release
+- **THEN** accept the result while checking all other fields
+
+#### Scenario: Coverage boundaries
+- **WHEN** a required key is omitted or another Linux distribution returns a null release
+- **THEN** fail acceptance
+
+### Requirement: Trusted Windows command environment
+
+Native tests SHALL enforce the Windows contract. Compare both managed root variables to the trusted system lookup. Retain the unrelated variable and untrusted input checks.
+
+#### Scenario: Native environment
+- **WHEN** the system reports a non-default directory spelling
+- **THEN** require SystemRoot and WINDIR to match that directory exactly
+
+#### Scenario: Coverage boundaries
+- **WHEN** inherited managed variables contain an untrusted path
+- **THEN** reject propagation of that path and require unrelated TEMP to survive
+
+### Requirement: Native Plan 9 test coverage
+
+Native tests SHALL enforce the Plan 9 contract. Check supported fields and explicit unavailable values against the platform contract. Exercise native script fixtures where possible and isolate listener limitations to HTTP fixtures. Keep existing checks elsewhere.
+
+#### Scenario: Native environment
+- **WHEN** the Plan 9 test suite queries native facts
+- **THEN** check supported values and distinguish unavailable query results from missing keys
+
+#### Scenario: Coverage boundaries
+- **WHEN** the suite exercises command and HTTP fixtures
+- **THEN** run the executable and metadata cases with compatible fixtures without requiring a system loopback listener
+
+#### Scenario: Explicitly unavailable facts
+- **WHEN** the CLI queries os.release, kernel.release.full, kernel.release.major, kernel.version.full, virtual and is_virtual on Plan 9
+- **THEN** each key is present with a null value and kernel.name resolves to Plan 9 when queried
+
+#### Scenario: External commands
+- **WHEN** Plan 9 runs executable fact fixtures
+- **THEN** recursion warnings, stderr formatting, output parsing, size limits and NUL rejection remain covered
+
+#### Scenario: HTTP transport
+- **WHEN** the metadata client receives a redirect on Plan 9
+- **THEN** the fixture observes the initial request and no follow-up request

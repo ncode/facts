@@ -677,7 +677,11 @@ func TestCoreFacts_includeProcessorTopology(t *testing.T) {
 		t.Fatalf("processors fact = %#v, want map", collection["processors"])
 	}
 
-	for _, key := range []string{"cores", "threads"} {
+	keys := []string{"cores", "threads"}
+	if runtime.GOOS == "plan9" {
+		keys = []string{"count"}
+	}
+	for _, key := range keys {
 		value, ok := processors[key].(int)
 		if !ok || value <= 0 {
 			t.Fatalf("processors.%s = %#v, want positive int", key, processors[key])

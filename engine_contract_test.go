@@ -10,6 +10,7 @@ package facts
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 )
 
@@ -55,9 +56,16 @@ func TestSnapshotValue_nullByteQueryIsNotFound(t *testing.T) {
 func TestSnapshotTree_includesStandardCoreRootFacts(t *testing.T) {
 	tree := hermeticSnapshot().Tree()
 
-	names := []string{
-		"dmi", "identity", "is_virtual",
-		"kernel", "system_uptime", "timezone", "virtual",
+	names := []string{"kernel", "system_uptime", "timezone"}
+	optional := []string{"dmi", "identity", "is_virtual", "virtual"}
+	if runtime.GOOS == "plan9" {
+		for _, name := range optional {
+			if _, ok := tree[name]; ok {
+				t.Errorf("Tree() includes unsupported Plan 9 fact %q", name)
+			}
+		}
+	} else {
+		names = append(names, optional...)
 	}
 	for _, name := range names {
 		if _, ok := tree[name]; !ok {

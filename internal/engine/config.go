@@ -16,6 +16,7 @@ type Config struct {
 	Verbose            bool
 	LogLevel           string
 	NoExternalFacts    bool
+	FacterOverrides    []string // nil preserves compatibility precedence, [] protects all native names
 	ForceDotResolution bool
 	Sequential         bool
 	SequentialSet      bool
@@ -230,6 +231,8 @@ func parseConfigFields(content string) Config {
 			value := strings.ToLower(field.value)
 			enabled := value == "true"
 			switch {
+			case name == "global" && key == "allow-facter-overrides" && strings.HasPrefix(field.value, "["):
+				config.FacterOverrides = appendConfigValues(config.FacterOverrides, field.value)
 			case (name == "facts" || name == "cli") && key == "disable" && strings.HasPrefix(field.value, "["):
 				nativeDisabled = appendConfigValues(nativeDisabled, field.value)
 			case (name == "facts" || name == "cli") && key == "blocklist" && strings.HasPrefix(field.value, "["):

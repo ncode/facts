@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -3168,42 +3169,46 @@ func TestFQDNReturnsEmptyAndAlreadyQualifiedNames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := fqdn(tt.hostname); got != tt.want {
+			if got := fqdnWithLookup(t.Context(), tt.hostname, nil, nil); got != tt.want {
 				t.Fatalf("fqdn(%q) = %q, want %q", tt.hostname, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestFQDNWithLookupUsesReverseLookupAndFallsBack(t *testing.T) {
-	t.Parallel()
-
-	got := fqdnWithLookup("node", func(host string) ([]string, error) {
-		if host != "node" {
-			t.Fatalf("lookup host = %q, want node", host)
+func TestFQDNWithLookupUsesAddresses(t *testing.T) {
+	var lookupCtx context.Context
+	forward := func(ctx context.Context, host string) ([]string, error) {
+		if _, ok := ctx.Deadline(); !ok || host != "node" {
+			t.Fatalf("unbounded or unexpected lookup %q", host)
 		}
-		return []string{"node.example.test."}, nil
-	})
-	if got != "node.example.test" {
-		t.Fatalf("fqdnWithLookup() = %q, want node.example.test", got)
+		lookupCtx = ctx
+		return []string{"192.0.2.1", "192.0.2.2"}, nil
 	}
-
-	for _, tt := range []struct {
-		name  string
-		addrs []string
-		err   error
-	}{
-		{name: "lookup error", err: os.ErrNotExist},
-		{name: "empty lookup"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			got := fqdnWithLookup("node", func(string) ([]string, error) {
-				return tt.addrs, tt.err
-			})
-			if got != "node" {
-				t.Fatalf("fqdnWithLookup(%s) = %q, want node", tt.name, got)
-			}
-		})
+	reverse := func(ctx context.Context, address string) ([]string, error) {
+		if ctx != lookupCtx || net.ParseIP(address) == nil {
+			t.Fatalf("unexpected reverse lookup %q", address)
+		}
+		if address == "192.0.2.1" {
+			return nil, os.ErrNotExist
+		}
+		return []string{"node", "node.example.test."}, nil
+	}
+	if got := fqdnWithLookup(t.Context(), "node", forward, reverse); got != "node.example.test" {
+		t.Fatal(got)
+	}
+	fail := func(context.Context, string) ([]string, error) { return nil, os.ErrNotExist }
+	if fqdnWithLookup(t.Context(), "node", fail, nil) != "node" || fqdnWithLookup(t.Context(), "node", forward, fail) != "node" {
+		t.Fatal("lost hostname on DNS failure")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop := func(ctx context.Context, host string) ([]string, error) {
+		cancel()
+		return forward(ctx, host)
+	}
+	if fqdnWithLookup(ctx, "node", stop, nil) != "node" {
+		t.Fatal("lost hostname on cancellation")
 	}
 }
 
@@ -3296,3 +3301,22 @@ type fakeAddr string
 
 func (a fakeAddr) Network() string { return "fake" }
 func (a fakeAddr) String() string  { return string(a) }
+
+func TestWindowsRoutedPrimary(t *testing.T) {
+	binding := func(ip string) []any { return []any{map[string]any{"address": ip}} }
+	interfaces := map[string]any{
+		"Ethernet": map[string]any{"bindings": binding("192.0.2.1")},
+		"Wi-Fi":    map[string]any{"bindings": binding("192.0.2.2")},
+		"VPN":      map[string]any{"bindings": binding("192.0.2.3"), "bindings6": binding("2001:db8::1")},
+	}
+	routes := []windowsRoute{{"missing", false, 0, 0}, {"VPN", true, 1, 1}, {"VPN", false, 1, 40}, {"Wi-Fi", false, 10, 5}}
+	if got := windowsRoutedPrimary(interfaces, routes); got != "Wi-Fi" {
+		t.Fatalf("primary = %q", got)
+	}
+	if got := windowsRoutedPrimary(interfaces, routes[:2]); got != "VPN" {
+		t.Fatalf("IPv6 primary = %q", got)
+	}
+	if windowsRoutedPrimary(interfaces, nil) != "" || windowsPrimaryInterface(interfaces) != "Ethernet" {
+		t.Fatal("unexpected fallback")
+	}
+}

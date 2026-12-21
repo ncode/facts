@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ncode/facts/internal/engine"
 	"gopkg.in/yaml.v3"
 )
 
@@ -260,6 +261,52 @@ func TestRun_trailingOptionTokensAreTreatedAsQueries(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRunDefaultDirectoryOverrides(t *testing.T) {
+	native, compat := t.TempDir(), t.TempDir()
+	defaults := engine.DiscoveryDefaults{ExternalFactDirs: []string{native, compat}}
+	t.Setenv("FACTS_site_env", "environment")
+	for dir, data := range map[string]string{
+		native: "region=native\ntimezone=native\nsite_env=native\n",
+		compat: "region=compat\ntimezone=compat\nsite_env=compat\nsite_only=kept\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "site.txt"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name, config, timezone, region string
+		explicit                       bool
+	}{
+		{"default", "", "compat", "compat", false},
+		{"empty", "global: { allow-facter-overrides: [] }", "native", "native", false},
+		{"selective", `global: { allow-facter-overrides: ["timezone"] }`, "compat", "native", false},
+		{"multiple", `global: { allow-facter-overrides: ["region", "timezone"] }`, "compat", "compat", false},
+		{"explicit", "global: { allow-facter-overrides: [] }", "compat", "compat", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "facts.conf")
+			if err := os.WriteFile(path, []byte(tt.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--config", path, "--json", "--no-cache"}
+			if tt.explicit {
+				args = append(args, "--external-dir", native, "--external-dir", compat)
+			}
+			var stdout, stderr bytes.Buffer
+			if err := runWithDefaults(&stdout, &stderr, append(args, "region", "timezone", "site_env", "site_only"), defaults); err != nil {
+				t.Fatalf("%v: %s", err, stderr.String())
+			}
+			var got map[string]string
+			if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got["timezone"] != tt.timezone || got["region"] != tt.region || got["site_env"] != "environment" || got["site_only"] != "kept" {
+				t.Fatalf("got %v, want timezone=%s, region=%s, site_env=environment, site_only=kept", got, tt.timezone, tt.region)
+			}
+		})
 	}
 }
 
@@ -615,5 +662,66 @@ func TestRun_hoconQuotesIncludeKeys(t *testing.T) {
 		if !strings.Contains(stdout.String(), field) {
 			t.Errorf("HOCON missing %s in %s", field, stdout.String())
 		}
+	}
+}
+
+func TestRunEscapedDot(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"links":{"eth0.100":{"mtu":1500},"eth0":{"100":{"mtu":1400}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "links.json"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const literal = `links.eth0\.100.mtu`
+	const nested = "links.eth0.100.mtu"
+	args := []string{"--external-dir", dir, "--json", "--strict", "--no-cache"}
+	var out, diag bytes.Buffer
+	if err := runForTest(&out, &diag, append(args, literal, nested)); err != nil {
+		t.Fatalf("%v: %s", err, diag.String())
+	}
+	var got map[string]int
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got[literal] != 1500 || got[nested] != 1400 {
+		t.Fatalf("values = %s", out.String())
+	}
+	conf := filepath.Join(t.TempDir(), "facts.conf")
+	if err := os.WriteFile(conf, []byte(`facts = { disable = ["links.eth0\.100"] }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--disable", `links.eth0\.100`}, {"--config", conf}} {
+		out.Reset()
+		diag.Reset()
+		err := runForTest(&out, &diag, append(append(args, flags...), "links", literal))
+		status, ok := err.(ExitStatus)
+		if !ok || status.Code() != 1 || !strings.Contains(diag.String(), fmt.Sprintf("%q", literal)) {
+			t.Fatalf("status %v, diagnostic %s", err, diag.String())
+		}
+		var selected map[string]any
+		if err := json.Unmarshal(out.Bytes(), &selected); err != nil {
+			t.Fatal(err)
+		}
+		links := selected["links"].(map[string]any)
+		if _, found := links["eth0.100"]; found || links["eth0"] == nil || selected[literal] != nil {
+			t.Fatalf("disabled output = %v", selected)
+		}
+	}
+}
+
+func TestRunEscapedFlatRoot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "flat.json"), []byte(`{"site.links":{"mtu":1500}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const root = `site\.links`
+	args := []string{"--external-dir", dir, "--json", "--strict", "--no-cache"}
+	var out, diag bytes.Buffer
+	if err := runForTest(&out, &diag, append(args, root, root+".mtu")); err != nil {
+		t.Fatalf("%v: %s", err, diag.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got[root] == nil || got[root+".mtu"] != float64(1500) {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := runForTest(&out, &diag, append(args, "--disable", root, "site.links")); err == nil || strings.Contains(out.String(), "1500") {
+		t.Fatalf("%v: %s", err, out.String())
 	}
 }

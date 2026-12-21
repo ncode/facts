@@ -38,7 +38,11 @@ func TestCoreFacts_rebuildsWhenDisabledSetChangesOnSameSession(t *testing.T) {
 
 func TestCoreFacts_includePathFromEnvironment(t *testing.T) {
 	entries := []string{"/usr/bin", "/etc", "/usr/sbin", "/usr/ucb", "/usr/bin/X11", "/sbin", "/usr/java6/jre/bin", "/usr/java6/bin"}
-	t.Setenv("PATH", strings.Join(entries, string(os.PathListSeparator)))
+	if runtime.GOOS == "plan9" {
+		t.Setenv("path", strings.Join(entries, "\x00"))
+	} else {
+		t.Setenv("PATH", strings.Join(entries, string(os.PathListSeparator)))
+	}
 	collection := Collection(CoreFacts(NewSession(), nil))
 
 	got, ok := collection["path"].([]string)

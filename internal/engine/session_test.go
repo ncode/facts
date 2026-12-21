@@ -20,6 +20,7 @@ import (
 var testSession = NewSession()
 
 type fakeHostOS struct {
+	administrator  *bool
 	platform       string
 	runCalls       []fakeHostRunCall
 	runOutput      string
@@ -496,8 +497,6 @@ func TestCommandRunnersBoundInheritedPipes(t *testing.T) {
 }
 
 func TestCoreCommandEnvWindowsKeepsEnvButOverridesPathAndRoot(t *testing.T) {
-	// coreWindowsRoot() resolves to C:\Windows on non-Windows builds, so this
-	// test is deterministic on the Linux/macOS CI runners.
 	env := coreCommandEnv([]string{
 		`TEMP=C:\Temp`,
 		`PATH=C:\attacker`,
@@ -508,7 +507,8 @@ func TestCoreCommandEnvWindowsKeepsEnvButOverridesPathAndRoot(t *testing.T) {
 	if !slices.Contains(env, `TEMP=C:\Temp`) {
 		t.Fatalf("coreCommandEnv dropped inherited Windows env: %#v", env)
 	}
-	if !slices.Contains(env, `SystemRoot=C:\Windows`) || !slices.Contains(env, `WINDIR=C:\Windows`) {
+	root := coreWindowsRoot()
+	if root == "" || !slices.Contains(env, "SystemRoot="+root) || !slices.Contains(env, "WINDIR="+root) {
 		t.Fatalf("coreCommandEnv did not set trusted SystemRoot/WINDIR: %#v", env)
 	}
 	for _, entry := range env {
@@ -778,3 +778,5 @@ func TestSessionWindowsVirtualizationGatherRunsOnce(t *testing.T) {
 		t.Fatalf("gather input = %#v, want parsed wmic values", first)
 	}
 }
+
+func (h *fakeHostOS) windowsAdministrator() *bool { return h.administrator }

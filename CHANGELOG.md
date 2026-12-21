@@ -4,6 +4,10 @@
 
 ### Added
 
+- Use `global.allow-facter-overrides = ["site"]` to let Facter-compatible
+  files override only `site` in the native default directory. An empty list
+  protects all native names. Omitting the key preserves existing precedence.
+
 - New `packages` fact: the installed packages on the host, namespaced by the
   package database they come from — `packages.dpkg`, `packages.rpm`,
   `packages.pacman`, `packages.apk`, `packages.snap`, `packages.flatpak`,
@@ -83,7 +87,7 @@
 
 ### Security
 
-- Builds now require Go 1.26.11 or newer to include the standard-library security fixes.
+- Builds now require Go 1.26.12 or newer to include the standard-library security fixes.
 
 - External filenames use consistent case folding for disables. Fully disabled
   registered facts are skipped before their callbacks run.
@@ -97,6 +101,18 @@
   containing EC2 metadata. Review access to any previously exported inventory.
 
 ### Fixed
+
+- Report resolver and file durations in --timing output instead of repeating total discovery time.
+
+- Support literal dots in structured query and disable paths with `\.` (for example `eth0\.100`).
+
+- Honor zero MemAvailable on Linux when computing available memory, usage and capacity.
+
+- Determine Windows administrator membership from the effective token in every display language.
+
+- Resolve short hostnames before reverse DNS lookup and honor discovery cancellation.
+
+- Prefer the Windows default route when selecting the primary network adapter.
 
 - Omit `os.release` when uname returns no version on macOS, DragonFly BSD, NetBSD, or OpenBSD.
 

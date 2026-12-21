@@ -3,12 +3,11 @@ package engine
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
 func BenchmarkEC2Metadata(b *testing.B) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "PUT /latest/api/token":
 			_, _ = w.Write([]byte("v2-token"))

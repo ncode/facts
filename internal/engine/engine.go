@@ -59,6 +59,7 @@ type EngineConfig struct {
 	// failing external executables, and fail-fast on the first hard source
 	// error.
 	CLICompat bool
+	Timing    bool
 	// NoExternalFacts skips external-fact loading (--no-external-facts).
 	NoExternalFacts bool
 	// DisabledFacts overrides the config-derived disabled set when non-nil.
@@ -171,6 +172,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 	}
 	s := NewSessionContext(ctx)
 	s.logger = e.logger
+	s.timing = e.cfg.Timing
 
 	var failures []error
 	var facts []ResolvedFact
@@ -205,17 +207,22 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		}
 		var dottedSelection []ResolvedFact
 		if len(plan.queries) > 0 {
-			if plan.includeTypedDotted {
-				projection := NewProjection(facts, true)
+			selectQueries := func(dotted bool) []ResolvedFact {
+				projection := NewProjection(facts, dotted)
 				projection.disabled = plan.disabledFacts
-				dottedSelection = projection.selectFacts(plan.queries)
+				if s.timing {
+					projection.timings = make(factTimings)
+				}
+				return projection.selectFacts(plan.queries)
 			}
-			projection := NewProjection(facts, false)
-			projection.disabled = plan.disabledFacts
-			facts = projection.selectFacts(plan.queries)
+			if plan.includeTypedDotted {
+				dottedSelection = selectQueries(true)
+			}
+			facts = selectQueries(false)
 		}
 		snapshot := newSnapshot(facts, s.logger)
 		snapshot.projection.disabled = plan.disabledFacts
+		pruneLiteralRoots(snapshot.tree, plan.disabledFacts)
 		snapshot.dottedSelection = cloneFacts(dottedSelection)
 		return snapshot, errors.Join(failures...)
 	}
@@ -228,6 +235,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		loader := externalFactLoader{
 			s:           s,
 			dirs:        plan.externalDirs,
+			overrides:   plan.overrides,
 			blocked:     plan.disabledFacts,
 			mode:        plan.loaderMode,
 			includeEnv:  plan.includeEnv,
@@ -270,6 +278,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		if factDisabled(fact.Name, plan.disabledFacts) {
 			continue
 		}
+		start := s.startTiming()
 		resolvedFact := ResolvedFact{Name: fact.Name, Type: "custom"}
 		if fact.Resolve != nil && registeredCounts[fact.Name] == 1 && len(failures) == 0 &&
 			!hasOverlappingFact(fact.Name, externalFacts, plan.disabledFacts) {
@@ -277,6 +286,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			if value, ok := member.read(); ok && value != nil {
 				resolvedFact.Value, resolvedFact.cacheHit = value, true
 				registeredFacts = append(registeredFacts, resolvedFact)
+				recordTiming(start, registeredFacts[len(registeredFacts)-1:])
 				continue
 			}
 		}
@@ -296,6 +306,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		}
 		resolvedFact.Value = value
 		registeredFacts = append(registeredFacts, resolvedFact)
+		recordTiming(start, registeredFacts[len(registeredFacts)-1:])
 	}
 	if ctx.Err() != nil {
 		facts = append(registeredFacts, externalFacts...)

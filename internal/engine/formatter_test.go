@@ -1014,6 +1014,22 @@ func TestFormatterScalarRendering(t *testing.T) {
 	}
 }
 
+func TestFormatJSONNestedMixedKeys(t *testing.T) {
+	rows := []any{map[any]any{1: "numeric", "tag": "string"}}
+	got := mustFormat(t, FormatJSON, NewProjection([]ResolvedFact{{Name: "rows", Value: rows}}, false))
+	const want = `{
+  "rows": [
+    {
+      "1": "numeric",
+      "tag": "string"
+    }
+  ]
+}`
+	if got != want {
+		t.Fatalf("JSON = %s, want %s", got, want)
+	}
+}
+
 func TestFormatJSON_normalizesNamedMixedMapInTypedRows(t *testing.T) {
 	type row map[any]string
 	rows := []row{{1: "first"}}

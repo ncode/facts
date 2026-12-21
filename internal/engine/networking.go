@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var linuxSystemdDHCPServerPattern = regexp.MustCompile(`(?m)^SERVER_ADDRESS=(\S+)`)
@@ -515,6 +517,33 @@ func windowsFQDN(hostname, domain string) string {
 		return hostname
 	}
 	return hostname + "." + domain
+}
+
+type windowsRoute struct {
+	name                         string
+	ipv6                         bool
+	routeMetric, interfaceMetric uint32
+}
+
+func windowsRoutedPrimary(interfaces map[string]any, routes []windowsRoute) string {
+	var best windowsRoute
+	var cost uint64
+	for _, route := range routes {
+		key := "bindings"
+		if route.ipv6 {
+			key = "bindings6"
+		}
+		iface, _ := interfaces[route.name].(map[string]any)
+		if !hasNonIgnoredBinding(iface, key) {
+			continue
+		}
+		metric := uint64(route.routeMetric) + uint64(route.interfaceMetric)
+		if best.name == "" || (best.ipv6 && !route.ipv6) ||
+			(route.ipv6 == best.ipv6 && (metric < cost || metric == cost && route.name < best.name)) {
+			best, cost = route, metric
+		}
+	}
+	return best.name
 }
 
 func windowsPrimaryInterface(interfaces map[string]any) string {
@@ -1643,19 +1672,33 @@ func hostNameFromLookup(lookup func() (string, error), log *slog.Logger) (string
 	return hostname, hostname
 }
 
-func fqdn(hostname string) string {
-	return fqdnWithLookup(hostname, net.LookupAddr)
-}
-
-func fqdnWithLookup(hostname string, lookup func(string) ([]string, error)) string {
-	if hostname == "" || strings.Contains(hostname, ".") {
+func fqdnWithLookup(ctx context.Context, hostname string, forward, reverse func(context.Context, string) ([]string, error)) string {
+	if hostname == "" || strings.Contains(hostname, ".") || ctx.Err() != nil {
 		return hostname
 	}
-	addrs, err := lookup(hostname)
-	if err != nil || len(addrs) == 0 {
+	// Share one deadline across all addresses on hosts with unavailable DNS.
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	addresses, err := forward(ctx, hostname)
+	if err != nil {
 		return hostname
 	}
-	return strings.TrimSuffix(addrs[0], ".")
+	for _, address := range addresses {
+		if ctx.Err() != nil {
+			break
+		}
+		names, err := reverse(ctx, address)
+		if err != nil {
+			continue
+		}
+		for _, name := range names {
+			name = strings.TrimSuffix(name, ".")
+			if strings.Contains(name, ".") {
+				return name
+			}
+		}
+	}
+	return hostname
 }
 
 // currentHostnameFacts splits the node name like Ruby Facter: hostname is the
@@ -1901,13 +1944,19 @@ func networkingCoreFacts(s *Session) []ResolvedFact {
 		return plan9NetworkingCoreFacts(s)
 	}
 	nodeName, hostnameFact := shortHostnameFact(s)
-	resolvedFQDN := fqdn(nodeName)
+	resolvedFQDN := nodeName
+	if goos != "windows" {
+		resolvedFQDN = fqdnWithLookup(s.Context(), nodeName, net.DefaultResolver.LookupHost, net.DefaultResolver.LookupAddr)
+	}
 	hostname, fqdn, domain := currentHostnameFacts(goos, nodeName, resolvedFQDN, "/etc/resolv.conf", s.readFile)
 	hostnameValue := hostnameFact.Value
 	fqdnValue, domainValue := hostnameFactValues(hostnameValue, fqdn, domain)
 	interfaces := networkingInterfaces(s)
 	configuredPrimary, interfaces := currentNetworkingData(goos, interfaces, s.commandOutput, s.readFile)
 	if goos == "windows" {
+		if routed := windowsRoutedPrimary(interfaces, windowsDefaultRoutes()); routed != "" {
+			configuredPrimary = routed
+		}
 		domain = currentWindowsNetworkingDomain(interfaces, s.commandOutput)
 		fqdn = windowsFQDN(hostname, domain)
 		fqdnValue, domainValue = hostnameFactValues(hostnameValue, fqdn, domain)

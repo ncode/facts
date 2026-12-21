@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,7 +36,9 @@ func TestBuildCoreFacts_multiOutputResolverRunsForKeptSibling(t *testing.T) {
 
 func TestBuildCoreFacts_multiOutputSubfactDisableRunsResolverThenPrunes(t *testing.T) {
 	disabled := map[string]bool{"os.release": true}
-	facts := buildCoreFacts(NewSession(), disabled)
+	host := newGatingProbeHost()
+	host.files = map[string][]byte{"/etc/os-release": []byte("NAME=Debian\nID=debian\nVERSION_ID=12\n")}
+	facts := buildCoreFacts(gatingProbeSession(host), disabled)
 	// The resolver still runs (os.name present) and still emits os.release;
 	// only the later FilterDisabledFacts prunes the disabled sub-fact.
 	var sawName, sawRelease bool
@@ -63,17 +67,23 @@ func TestBuildCoreFacts_multiOutputSubfactDisableRunsResolverThenPrunes(t *testi
 	}
 }
 
-func TestBuildCoreFacts_keptCategoriesUnaffectedByGate(t *testing.T) {
-	// Gating timezone must leave the other categories' roots untouched.
-	baseline := buildCoreFacts(NewSession(), nil)
-	gated := buildCoreFacts(NewSession(), map[string]bool{"timezone": true})
-	for root := range rootNames(baseline) {
-		if root == "timezone" {
-			continue
+func TestResolveCoreFactDescriptors_keptCategoriesUnaffectedByGate(t *testing.T) {
+	// Emit every declared root so live cloud metadata cannot change the comparison.
+	descriptors := slices.Clone(coreFactDescriptors)
+	want := make(map[string]bool)
+	for i, descriptor := range descriptors {
+		var facts []ResolvedFact
+		for _, root := range descriptor.emittedRoots {
+			facts = append(facts, ResolvedFact{Name: root, Value: true})
+			want[root] = true
 		}
-		if !hasRoot(gated, root) {
-			t.Fatalf("gating timezone dropped unrelated root %q", root)
-		}
+		descriptors[i].assemble = func(*coreFactBuild) []ResolvedFact { return facts }
+	}
+	delete(want, "timezone")
+	build := newCoreFactBuild(NewSessionContext(t.Context()))
+	gated := resolveCoreFactDescriptors(build, map[string]bool{"timezone": true}, descriptors, nil, nil)
+	if got := rootNames(gated); !maps.Equal(got, want) {
+		t.Fatalf("roots after disabling timezone = %v, want %v", got, want)
 	}
 }
 

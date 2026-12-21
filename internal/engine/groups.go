@@ -151,12 +151,37 @@ func factDisabled(name string, disabled map[string]bool) bool {
 	return blocked
 }
 
+// Only the assembled tree distinguishes flat dotted roots from merged facts.
+func pruneLiteralRoots(tree map[string]any, disabled map[string]bool) {
+	for path, blocked := range disabled {
+		if !blocked || !strings.Contains(path, `\.`) {
+			continue
+		}
+		root, tail, nested := cutFactPath(path)
+		if !strings.Contains(root, ".") {
+			continue
+		}
+		for key, value := range tree {
+			if !strings.EqualFold(root, key) {
+				continue
+			}
+			if !nested {
+				delete(tree, key)
+				continue
+			}
+			if child, changed := pruneDottedValue(value, splitFactPath(tail)); changed {
+				tree[key] = child
+			}
+		}
+	}
+}
+
 func pruneDisabledDescendants(name string, value any, disabled map[string]bool) any {
 	for disabledName := range disabled {
 		if disabledName == name || !factHierarchyCovers(name, disabledName) {
 			continue
 		}
-		value, _ = pruneDottedValue(value, strings.Split(strings.TrimPrefix(disabledName, name+"."), "."))
+		value, _ = pruneDottedValue(value, splitFactPath(strings.TrimPrefix(disabledName, name+".")))
 	}
 	return value
 }

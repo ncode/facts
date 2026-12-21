@@ -656,6 +656,62 @@ Discovery SHALL derive the primary IPv4 address and its address-specific details
 - **WHEN** a configured primary interface has only IPv6 while another interface has IPv4
 - **THEN** primary IPv4 facts remain absent
 
+### Requirement: Routed Windows primary interface
+
+Windows SHALL prefer an eligible interface with a default route, ranking routes in each family by combined route and interface metric.
+
+#### Scenario: Several adapters
+
+- **WHEN** an addressed host-only adapter sorts before two eligible routed interfaces
+- **THEN** the routed interface with the lower effective cost supplies primary identity
+
+#### Scenario: Unavailable route
+
+- **WHEN** no usable route matches an inventoried interface
+- **THEN** selection falls back to the existing addressed-interface order
+
+### Requirement: Context-aware hostname resolution
+
+For short Unix hostnames Facts SHALL resolve addresses before reverse lookup and honor discovery cancellation throughout.
+
+#### Scenario: Short node name
+
+- **WHEN** a forward result has a qualified reverse name
+- **THEN** the resolved domain participates in hostname facts without a trailing dot
+
+#### Scenario: Failure or cancellation
+
+- **WHEN** resolution fails, times out or is canceled
+- **THEN** Facts retains the hostname and stops further DNS work on cancellation
+
+### Requirement: Language-independent Windows privilege
+
+Windows SHALL determine administrative privilege from enabled membership of the built-in Administrators SID independently of display language.
+
+#### Scenario: Enabled administrator
+
+- **WHEN** the token has enabled administrator membership on a localized system
+- **THEN** identity reports privileged and the privilege check permits SSH inventory
+
+#### Scenario: Filtered token
+
+- **WHEN** administrator membership is deny-only or absent
+- **THEN** the privilege flag is false
+
+### Requirement: Measured Linux available memory
+
+Linux SHALL use a measured MemAvailable value including zero and estimate availability only when a valid measurement is unavailable.
+
+#### Scenario: Exhaustion
+
+- **WHEN** MemAvailable is zero and cache and buffers are nonzero
+- **THEN** available bytes are zero, used bytes equal total and capacity is full
+
+#### Scenario: Legacy kernel
+
+- **WHEN** the available field is missing
+- **THEN** free, buffers and cached bytes supply the estimate
+
 ### Requirement: Partial bulk filesystem measurements
 
 A missing bulk mount measurement SHALL be eligible for an individual probe under the existing collection and concurrency limits.

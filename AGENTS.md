@@ -7,7 +7,7 @@ for operator-supplied fact sources.
 
 ## Development
 
-- Requires Go 1.26.11 or newer.
+- Requires Go 1.26.12 or newer.
 - Run `gofmt -w` on edited Go files.
 - Use `go test ./...` for the default test pass.
 - Use `go vet ./...` before handing off changes.

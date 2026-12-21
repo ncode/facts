@@ -92,6 +92,7 @@ type externalFactLoader struct {
 	s           *Session
 	mode        externalFactLoaderMode
 	dirs        []string
+	overrides   []string
 	blocked     map[string]bool
 	host        externalFactLoaderHost
 	includeEnv  bool
@@ -122,7 +123,9 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 		return nil, err
 	}
 	if l.includeEnv && l.s.Context().Err() == nil {
+		start := l.s.startTiming()
 		envFacts, err := loadExternalEnvFacts(l.host.environ(), l.cache != nil)
+		recordTiming(start, envFacts)
 		if err != nil {
 			if l.mode == externalFactLoaderCLI {
 				return nil, err
@@ -141,7 +144,15 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 	facts := []ResolvedFact{}
 	var failures []error
-	for _, dir := range l.dirs {
+	var nativeNames map[string]int
+	for i, dir := range l.dirs {
+		// The first default directory is native. Keep execution order independent of precedence.
+		if i == 1 && l.overrides != nil {
+			nativeNames = factWinnerIndexes(facts)
+			for _, name := range l.overrides {
+				delete(nativeNames, name)
+			}
+		}
 		entries, err := l.host.readDir(dir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -185,7 +196,9 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				failures = append(failures, err)
 				continue
 			}
+			start := l.s.startTiming()
 			loaded, err := l.loadExternalFactFile(path, info.Mode())
+			recordTiming(start, loaded)
 			if err != nil {
 				if l.mode == externalFactLoaderCLI {
 					if errors.Is(err, errExternalFactExec) || l.s.Context().Err() != nil && errors.Is(err, l.s.Context().Err()) {
@@ -204,6 +217,12 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				for i := range loaded {
 					loaded[i].source = origin
 				}
+			}
+			if len(nativeNames) != 0 {
+				loaded = slices.DeleteFunc(loaded, func(fact ResolvedFact) bool {
+					_, exists := nativeNames[fact.Name]
+					return exists
+				})
 			}
 			facts = append(facts, loaded...)
 		}

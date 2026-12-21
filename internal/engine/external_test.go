@@ -1318,13 +1318,21 @@ func TestLoadExternalFacts_txtFactsIgnoreUTF8BOM(t *testing.T) {
 	}
 }
 
+func externalTestShell() string {
+	if runtime.GOOS == "plan9" {
+		return "/bin/ape/sh"
+	}
+	return "/bin/sh"
+}
+
 func TestLoadExternalFacts_executableKeyValueFacts(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("extensionless shell-script external facts are a POSIX mechanism; Windows executables use .bat/.cmd/.exe/.ps1")
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'script_one=two\\nscript_three=four=five\\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho 'script_one=two\nscript_three=four=five'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1648,7 +1656,7 @@ func TestLoadExternalFacts_executableWarnsWhenCommandWritesStderr(t *testing.T) 
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	content := "#!/bin/sh\nprintf 'script_one=two\\n'\nprintf 'some error' >&2\n"
+	content := "#!" + externalTestShell() + "\necho 'script_one=two'\necho 'some error' >&2\n"
 	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1869,7 +1877,8 @@ func TestLoadExternalFacts_executableYAMLFacts(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'script_one: two\\nscript_three: four\\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho 'script_one: two\nscript_three: four'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1892,7 +1901,8 @@ func TestLoadExternalFacts_executableYAMLSymbolFacts(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf -- '---\\n:script_one: :two\\nscript_three: four\\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho '---\n:script_one: :two\nscript_three: four'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1915,7 +1925,8 @@ func TestLoadExternalFacts_executableYAMLTimestampNormalizesLikeRubyParser(t *te
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf -- '---\\nfirst: 2020-07-15 05:38:12.427678398 +00:00\\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho '---\nfirst: 2020-07-15 05:38:12.427678398 +00:00'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1980,7 +1991,8 @@ func TestLoadExternalFacts_executableJSONFacts(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf '{\"script_one\":\"two\",\"script_count\":3}\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho '{\"script_one\":\"two\",\"script_count\":3}'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2042,6 +2054,13 @@ func TestLoadExternalFacts_rejectsNullBytes(t *testing.T) {
 				t.Skip("extensionless executable external facts are a POSIX mechanism")
 			}
 			dir := t.TempDir()
+			if tt.posixOnly && runtime.GOOS == "plan9" {
+				payload := filepath.Join(t.TempDir(), "payload")
+				if err := os.WriteFile(payload, []byte("good: bad\x00value\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				tt.content = []byte("#!/bin/ape/sh\n/bin/cat '" + payload + "'\n")
+			}
 			if err := os.WriteFile(filepath.Join(dir, tt.fileName), tt.content, tt.mode); err != nil {
 				t.Fatal(err)
 			}

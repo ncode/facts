@@ -6,6 +6,7 @@ import (
 
 type discoveryPlan struct {
 	externalDirs       []string
+	overrides          []string
 	cachePath          string
 	noExternalFacts    bool
 	disabledFacts      map[string]bool
@@ -68,6 +69,7 @@ func (e *Engine) planDiscoveryWithDefaults(s *Session, queries []string, default
 	systemDefaults := e.cfg.SystemDefaults && !plan.noExternalFacts
 	if systemDefaults && len(plan.externalDirs) == 0 && len(config.ExternalDirs) == 0 {
 		defaultExternalDirs = slices.Clone(defaults.ExternalFactDirs)
+		plan.overrides = config.FacterOverrides
 	}
 	configForDirs := config
 	configForDirs.NoExternalFacts = false
@@ -183,6 +185,7 @@ func cloneBoolMap(in map[string]bool) map[string]bool {
 func cloneConfig(in Config) Config {
 	in.Disabled = slices.Clone(in.Disabled)
 	in.ExternalDirs = slices.Clone(in.ExternalDirs)
+	in.FacterOverrides = slices.Clone(in.FacterOverrides)
 	in.TTLs = slices.Clone(in.TTLs)
 	in.FactGroups = cloneFactGroups(in.FactGroups)
 	return in

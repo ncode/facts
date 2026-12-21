@@ -49,24 +49,8 @@ func currentWindowsIdentityInfo(s *Session) identityInfo {
 		s.logr().Debug("failure resolving identity facts: ")
 		return info
 	}
-	if privileged, ok := parseWindowsAdministratorGroups(s.commandOutput("whoami", "/groups")); ok {
-		info.Privileged = &privileged
-	}
+	info.Privileged = s.host.windowsAdministrator()
 	return info
-}
-
-func parseWindowsAdministratorGroups(output string) (bool, bool) {
-	if strings.TrimSpace(output) == "" {
-		return false, false
-	}
-	for line := range strings.SplitSeq(output, "\n") {
-		lower := strings.ToLower(line)
-		if !strings.Contains(lower, `\administrators`) && !strings.Contains(lower, "s-1-5-32-544") {
-			continue
-		}
-		return strings.Contains(lower, "enabled") && !strings.Contains(lower, "deny only"), true
-	}
-	return false, true
 }
 
 func identityFactFromInfo(goos string, info identityInfo) map[string]any {

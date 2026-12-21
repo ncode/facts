@@ -141,6 +141,15 @@ func TestCoreFacts_includeMemoryUsageAndSwap(t *testing.T) {
 	if !ok {
 		t.Fatalf("memory.system fact = %#v, want map", memory["system"])
 	}
+	if runtime.GOOS == "plan9" {
+		if len(system) != 2 || system["total"] == nil || system["total_bytes"] == nil {
+			t.Fatalf("memory.system = %#v, want only Plan 9 totals", system)
+		}
+		if _, ok := memory["swap"]; ok {
+			t.Fatal("unexpected swap on Plan 9")
+		}
+		return
+	}
 	for _, key := range []string{"available", "available_bytes", "capacity", "total", "total_bytes", "used", "used_bytes"} {
 		if _, ok := system[key]; !ok {
 			t.Fatalf("memory.system = %#v, want key %q", system, key)
@@ -881,5 +890,16 @@ func TestBSDMemoryParsersRejectInvalidInputs(t *testing.T) {
 		if got := parseBSDSwapMemory(input); got != nil {
 			t.Fatalf("parseBSDSwapMemory(%q) = %#v, want nil", input, got)
 		}
+	}
+}
+
+func TestLinuxMemoryMeasuredZero(t *testing.T) {
+	s := NewSession()
+	s.host = &fakeHostOS{platform: "linux", files: map[string][]byte{
+		"/proc/meminfo": []byte("MemTotal: 131072 kB\nMemAvailable: 0 kB\nMemFree: 8192 kB\nBuffers: 16384 kB\nCached: 49152 kB\n"),
+	}}
+	system := Collection(memoryCoreFacts(s))["memory"].(map[string]any)["system"].(map[string]any)
+	if system["available_bytes"] != 0 || system["used_bytes"] != 128*1024*1024 || system["capacity"] != "100.00%" {
+		t.Fatalf("system = %v", system)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ncode/facts/internal/cli"
 	"github.com/ncode/facts/internal/engine"
@@ -226,9 +225,9 @@ func runQuery(stdout, stderr io.Writer, args []string, defaults engine.Discovery
 	if canUseVersionQueryFastPath(flags.Args(), discoveryExternalDirs, disabledFactsForFastPath, options.NoExternalFacts, options.Timing) {
 		return writeVersionQuery(stdout, options.JSON, options.YAML, options.HOCON)
 	}
-	resolutionStart := time.Now()
 
 	eng, err := engine.NewEngine(engine.EngineConfig{
+		Timing:             options.Timing,
 		CLICompat:          true,
 		SystemDefaults:     true,
 		ConfigFile:         configFile,
@@ -251,7 +250,7 @@ func runQuery(stdout, stderr io.Writer, args []string, defaults engine.Discovery
 		return err
 	}
 	presentation := snapshot.OutputProjection(mergeDottedFacts)
-	resolutionDuration := time.Since(resolutionStart).Seconds()
+
 	out, err := engine.BuildFormatter(engine.FormatOptions{
 		JSON:     options.JSON,
 		YAML:     options.YAML,
@@ -262,8 +261,8 @@ func runQuery(stdout, stderr io.Writer, args []string, defaults engine.Discovery
 		return err
 	}
 	if options.Timing {
-		for _, name := range presentation.PresentationNames() {
-			if _, err := fmt.Fprintf(stdout, "fact '%s', took: (%.3f) seconds\n", name, resolutionDuration); err != nil {
+		for i, name := range presentation.PresentationNames() {
+			if _, err := fmt.Fprintf(stdout, "fact '%s', took: (%.3f) seconds\n", name, presentation.ResolutionSeconds(i)); err != nil {
 				return err
 			}
 		}

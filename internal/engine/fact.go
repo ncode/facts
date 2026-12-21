@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ResolvedFact is a fact value after resolution and before presentation.
@@ -17,6 +18,7 @@ type ResolvedFact struct {
 	Value       any
 	UserQuery   string
 	Type        string
+	elapsed     time.Duration
 	source      string
 	filenameTTL bool
 	flat        bool
@@ -66,6 +68,10 @@ func CollectionWithDottedFacts(facts []ResolvedFact, includeTypedDotted bool) ma
 // vice versa). Callers that hold a logger report the collisions; pure rendering
 // callers discard them.
 func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any, []ResolvedFact) {
+	return collectTimedFacts(facts, includeTypedDotted, nil)
+}
+
+func collectTimedFacts(facts []ResolvedFact, includeTypedDotted bool, timings factTimings) (map[string]any, []ResolvedFact) {
 	root := make(factBranch, len(facts))
 	pathRanks := make(map[string]factPathRank)
 	var collisions []ResolvedFact
@@ -90,7 +96,11 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 				continue
 			}
 		}
-		if fact.flat && !includeTypedDotted {
+		_, rootExists := root[parts[0]]
+		if !includeTypedDotted && (fact.flat || len(parts) > 1 && fact.Type != "" && !rootExists) {
+			if timings != nil {
+				timings[escapeFactKey(fact.Name)] = fact.elapsed
+			}
 			root[fact.Name] = fact.Value
 			continue
 		}
@@ -115,10 +125,6 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 			// A source can redefine the root assembled from lower-tier children.
 			root[fact.Name] = fact.Value
 		} else {
-			if _, exists := root[parts[0]]; len(parts) > 1 && fact.Type != "" && !includeTypedDotted && !exists {
-				root[fact.Name] = fact.Value
-				continue
-			}
 			if !root.insert(parts, fact.Value, replaceNested) {
 				collisions = append(collisions, fact)
 				continue
@@ -138,9 +144,13 @@ func collectFacts(facts []ResolvedFact, includeTypedDotted bool) (map[string]any
 				}
 				for len(name) >= len(prefix) {
 					delete(pathRanks, name)
+					delete(timings, name)
 					name = name[:strings.LastIndexByte(name, '.')]
 				}
 			}
+		}
+		if timings != nil {
+			timings[fact.Name] = fact.elapsed
 		}
 		pathRanks[fact.Name] = factPathRank{highest: rank, origin: rank, explicit: true}
 		for path := fact.Name; ; {
@@ -174,6 +184,47 @@ func sourceRank(fact ResolvedFact) int {
 	}
 }
 
+func cutFactPath(path string) (string, string, bool) {
+	for i := 0; i < len(path); i++ {
+		if path[i] == '.' && (i == 0 || path[i-1] != '\\') {
+			return strings.ReplaceAll(path[:i], `\.`, "."), path[i+1:], true
+		}
+	}
+	return strings.ReplaceAll(path, `\.`, "."), "", false
+}
+
+// Decode escaped dots only in selectors, never in emitted fact names.
+func splitFactPath(path string) []string {
+	if !strings.Contains(path, `\.`) {
+		return strings.Split(path, ".")
+	}
+	var parts []string
+	for {
+		head, tail, more := cutFactPath(path)
+		parts = append(parts, head)
+		if !more {
+			return parts
+		}
+		path = tail
+	}
+}
+
+func escapeFactKey(key string) string { return strings.ReplaceAll(key, ".", `\.`) }
+
+func queryRoot(fact ResolvedFact) string {
+	if fact.flat && strings.Contains(fact.UserQuery, `\.`) && !factHierarchyCovers(fact.Name, fact.UserQuery) {
+		return escapeFactKey(fact.Name)
+	}
+	return fact.Name
+}
+
+func joinFactPath(parts []string) string {
+	for i, part := range parts {
+		parts[i] = escapeFactKey(part)
+	}
+	return strings.Join(parts, ".")
+}
+
 // ValueForQuery returns the value selected by fact.UserQuery from fact.Value.
 func ValueForQuery(fact ResolvedFact) any {
 	value, _ := valueForQuery(fact)
@@ -182,13 +233,14 @@ func ValueForQuery(fact ResolvedFact) any {
 
 func valueForQuery(fact ResolvedFact) (any, bool) {
 	query := fact.UserQuery
-	if query == "" || query == fact.Name {
+	root := queryRoot(fact)
+	if query == "" || query == root {
 		return fact.Value, hasResolvedValue(fact)
 	}
-	if !strings.HasPrefix(query, fact.Name+".") {
-		return digValue(fact.Value, strings.Split(query, "."))
+	if !strings.HasPrefix(query, root+".") {
+		return digValue(fact.Value, splitFactPath(query))
 	}
-	return digValue(fact.Value, strings.Split(strings.TrimPrefix(query, fact.Name+"."), "."))
+	return digValue(fact.Value, splitFactPath(strings.TrimPrefix(query, root+".")))
 }
 
 // factBranch marks a map owned by the current collection build.

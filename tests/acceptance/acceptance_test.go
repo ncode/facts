@@ -80,7 +80,7 @@ func runFacts(t *testing.T, args ...string) (stdout, stderr *bytes.Buffer, exitC
 
 // releaseGateFactSet is the cross-platform core of the per-platform release
 // gates (tools/*release-gate*, and the Linux/macOS CI smokes): structured
-// facts and scalars that must resolve on every supported platform. Legacy
+// facts and scalars queried on each platform, including unavailable values. Legacy
 // aliases are removed entirely (openspec change remove-legacy-facts); the
 // gates assert structured names only.
 var releaseGateFactSet = []string{
@@ -114,6 +114,8 @@ func expectedKernel() string {
 		return "Darwin"
 	case "windows":
 		return "windows"
+	case "plan9":
+		return "Plan 9"
 	case "freebsd":
 		return "FreeBSD"
 	default:
@@ -137,6 +139,19 @@ func TestAcceptance_releaseGateFactSetJSON(t *testing.T) {
 			t.Errorf("missing fact %q", name)
 			continue
 		}
+		if runtime.GOOS == "plan9" {
+			switch name {
+			case "os.release", "kernel.release.full", "kernel.release.major", "kernel.version.full", "virtual", "is_virtual":
+				if value != nil {
+					t.Errorf("unsupported Plan 9 fact %q = %v, want null", name, value)
+				}
+				continue
+			}
+		}
+		// Rolling Arch Linux has no VERSION_ID.
+		if runtime.GOOS == "linux" && name == "os.release" && facts["os.name"] == "Archlinux" && value == nil {
+			continue
+		}
 		if value == nil || value == "" {
 			t.Errorf("fact %q is empty", name)
 		}
@@ -146,7 +161,7 @@ func TestAcceptance_releaseGateFactSetJSON(t *testing.T) {
 			t.Errorf("kernel.name = %v, want %v", facts["kernel.name"], want)
 		}
 	}
-	if _, ok := facts["is_virtual"].(bool); !ok {
+	if _, ok := facts["is_virtual"].(bool); !ok && runtime.GOOS != "plan9" {
 		t.Errorf("is_virtual = %v (%T), want boolean", facts["is_virtual"], facts["is_virtual"])
 	}
 	for _, name := range []string{"networking", "memory", "processors", "system_uptime"} {

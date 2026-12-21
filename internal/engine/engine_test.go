@@ -43,10 +43,11 @@ func TestNewEngineFreezesConfigAndNormalizesFactNames(t *testing.T) {
 	blocked := map[string]bool{"networking": true}
 	defaultDirs := []string{"/default"}
 	config := Config{
-		Disabled:     []string{"ssh"},
-		ExternalDirs: []string{"/config"},
-		TTLs:         []FactTTL{{Fact: "site_role", TTL: "30 days"}},
-		FactGroups:   []FactGroup{{Name: "site", Facts: []string{"site_role"}}},
+		Disabled:        []string{"ssh"},
+		FacterOverrides: []string{"site"},
+		ExternalDirs:    []string{"/config"},
+		TTLs:            []FactTTL{{Fact: "site_role", TTL: "30 days"}},
+		FactGroups:      []FactGroup{{Name: "site", Facts: []string{"site_role"}}},
 	}
 	facts := []ProgrammaticFact{{
 		Name: "Site.Role",
@@ -71,6 +72,7 @@ func TestNewEngineFreezesConfigAndNormalizesFactNames(t *testing.T) {
 	blocked["networking"] = false
 	defaultDirs[0] = "/mutated-default"
 	config.Disabled[0] = "mutated-blocklist"
+	config.FacterOverrides[0] = "updated"
 	config.ExternalDirs[0] = "/mutated-config"
 	config.TTLs[0] = FactTTL{Fact: "mutated", TTL: "1 second"}
 	config.FactGroups[0].Facts[0] = "mutated_group_fact"
@@ -87,6 +89,9 @@ func TestNewEngineFreezesConfigAndNormalizesFactNames(t *testing.T) {
 	}
 	if got, want := eng.cfg.Config.Disabled, []string{"ssh"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Config.Disabled = %#v, want %#v", got, want)
+	}
+	if got, want := eng.cfg.Config.FacterOverrides, []string{"site"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Config.FacterOverrides = %#v, want %#v", got, want)
 	}
 	if got, want := eng.cfg.Config.ExternalDirs, []string{"/config"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Config.ExternalDirs = %#v, want %#v", got, want)

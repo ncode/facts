@@ -22,6 +22,7 @@ var coreCommandTimeout = 30 * time.Second
 const commandPipeGrace = 250 * time.Millisecond
 
 type hostOS interface {
+	windowsAdministrator() *bool
 	goos() string
 	run(context.Context, string, ...string) string
 	kernelRelease(context.Context) string
@@ -185,6 +186,7 @@ func (osHost) environ() []string {
 // the same probe agree within a run; a fresh Session re-reads the host, which
 // is how discovery stays current and how independent engines stay isolated.
 type Session struct {
+	timing      bool
 	ctx         context.Context
 	host        hostOS
 	mountProbes *mountProbePool
@@ -257,6 +259,23 @@ func NewSessionContext(ctx context.Context) *Session {
 // Context returns the context this session's resolution work runs under.
 func (s *Session) Context() context.Context {
 	return s.ctx
+}
+
+func (s *Session) startTiming() time.Time {
+	if !s.timing {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+func recordTiming(start time.Time, facts []ResolvedFact) {
+	if start.IsZero() {
+		return
+	}
+	elapsed := time.Since(start)
+	for i := range facts {
+		facts[i].elapsed = elapsed
+	}
 }
 
 func (s *Session) goos() string {

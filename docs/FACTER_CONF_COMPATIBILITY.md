@@ -8,7 +8,8 @@ them, and the pinned configuration-file subset both names share.
 
 Facts accepts its operator input surface under facts-native names while
 continuing to read the facter-named equivalents for compatibility. Native
-names win when both are present; semantics are identical for both tiers.
+config files and environment variables take priority. Directory precedence
+is configurable.
 
 - **Config file**: with no `--config`, Facts consults the facts-native path
   first and the facter-compatible path second; the first *existing* file
@@ -49,6 +50,33 @@ names win when both are present; semantics are identical for both tiers.
   facts with `WithCache()` and `WithCacheNamespace(id)`. A fresh entry can skip
   a registered resolver once its source is established as the winner.
 
+## Choosing which external file wins
+
+External facts can override core and registered facts. For example, a file
+containing `timezone=UTC` overrides the detected timezone with either setting.
+
+When both default directories define the same fact, the Facter-compatible
+file wins by default. To allow overrides only for specific fact names, list
+them in `facts.conf` or `facter.conf`.
+
+```hocon
+global = {
+  allow-facter-overrides = ["site"]
+}
+```
+
+If both files define `site` and `region`, this configuration takes `site`
+from the Facter-compatible file and `region` from the Facts-native file.
+Names match exactly. Use `[]` to keep every native definition. Omit the
+key to allow all overrides.
+
+Facts still reads both directories and runs eligible scripts. The rule applies
+per fact name, so other facts from either file remain available. Environment
+facts take priority over both files. Explicit directory lists from
+`--external-dir`, `external-dir`, or `WithExternalDirs` keep their usual
+last-directory-wins order. Go callers use `WithSystemDefaults()` to enable
+default directories.
+
 ## The pinned facter.conf parsing subset
 
 Ruby Facter parses `facter.conf` with the Ruby `hocon` gem (`Hocon.load`).
@@ -78,12 +106,13 @@ own parser for the supported subset below.
 
 ## Supported configuration surface
 
-Everything Ruby Facter documents for facter.conf:
+Facts accepts the following settings in both configuration files.
 
 - Sections: `global`, `cli`, `facts`, `fact-groups` (top level, brace
   blocks).
 - `global`: `external-dir` (string or array; quoted or bare paths),
-  `no-external-facts`, `force-dot-resolution`, `sequential`.
+  `no-external-facts`, `force-dot-resolution`, `sequential`, and the Facts-specific
+  `allow-facter-overrides`.
   The retired keys (`custom-dir`, `no-custom-facts`, `no-ruby`, `cli.trace`,
   and `show-legacy`) are ignored like any other unrecognized key (ADR-0006
   for the custom-fact keys; ADR-0007 for `show-legacy`).

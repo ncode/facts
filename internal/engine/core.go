@@ -115,13 +115,17 @@ func resolveCoreFactDescriptors(build *coreFactBuild, disabled map[string]bool, 
 		if !descriptor.shouldRun(disabled) {
 			continue
 		}
+		start := build.s.startTiming()
 		if cached != nil && descriptor.alwaysEmits && !disabled[descriptor.root] {
 			if value, ok := cached(descriptor.root); ok && value != nil {
 				facts = append(facts, ResolvedFact{Name: descriptor.root, Value: value, cacheHit: true})
+				recordTiming(start, facts[len(facts)-1:])
 				continue
 			}
 		}
+		offset := len(facts)
 		facts = append(facts, descriptor.assemble(build)...)
+		recordTiming(start, facts[offset:])
 	}
 	return facts
 }

@@ -90,9 +90,17 @@ Errors are honest: missing facts are `ErrFactNotFound`, a registered fact that l
 
 ## The CLI. Every fact, one command.
 
-The shipped binary is `facts`, and it keeps Ruby Facter's output contract — formatting, exit statuses, stderr diagnostics (with the program token rebranded to `Facts`), `facter.conf` semantics. Existing facter inputs keep working as the compat tier: `facter.conf` default paths, `FACTER_*` environment facts, and the puppetlabs fact directories are all still read, with the facts-native names winning when both are present.
+The shipped binary is `facts`, and it keeps Ruby Facter's output contract — formatting, exit statuses, stderr diagnostics (with the program token rebranded to `Facts`), `facter.conf` semantics. Existing facter inputs keep working as the compat tier: `facter.conf` default paths, `FACTER_*` environment facts, and the puppetlabs fact directories are all still read, with native config files and environment variables taking priority. External facts can override core facts. For duplicate names in the default directories, [`global.allow-facter-overrides`](docs/FACTER_CONF_COMPATIBILITY.md#choosing-which-external-file-wins) lists the exact fact names that Facter-compatible files may override.
 
 Every fact is on by default. Disable any fact or fact group with `--disable`, the `FACTS_DISABLE` environment variable, or the `facts.conf` `disable` key (the Facter `blocklist` key stays as its compatibility alias). Disabling is resolution-gated — a disabled standalone resolver is skipped, not just hidden — and `--no-block` clears every disable.
+
+Use `\.` for a literal dot inside a structured map key. In a shell, quote
+the path so the backslash reaches Facts. For example, run
+`facts 'networking.interfaces.eth0\.100.mtu'` to read a VLAN's MTU or
+`facts --disable 'networking.interfaces.eth0\.100' networking.interfaces`
+to omit that interface. In `facts.conf`, use
+`facts = { disable = ["networking.interfaces.eth0\.100"] }`.
+Unescaped dots still separate path segments.
 
 
 ```console
@@ -113,6 +121,11 @@ web
 $ facts --disable networking os.name       # disable facts or groups; also FACTS_DISABLE, facts.conf 'disable'
 Darwin
 ```
+
+Use `facts --timing` to see how long each resolver or external file took.
+Facts from the same source share its duration. For a queried parent assembled
+from several sources, the CLI shows the slowest contributing duration.
+Missing queries show zero. Timings exclude output formatting.
 
 ```sh
 make build   # builds ./facts from the project root
@@ -141,7 +154,7 @@ matrix.
 | illumos | amd64 | VM job + release-gate fact set | [illumos facts](docs/supported-facts/illumos.md) |
 | Plan 9 | amd64 | facts-lab release gate | [Plan 9 facts](docs/supported-facts/plan9.md) |
 
-Requires Go 1.26.11+.
+Requires Go 1.26.12+.
 
 <br>
 

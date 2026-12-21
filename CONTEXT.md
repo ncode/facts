@@ -11,7 +11,7 @@ The project, the Go library, and the identity of everything user-visible: `packa
 _Avoid_: Facter (that's the upstream Ruby product we interoperate with)
 
 **facts** (the CLI):
-The CLI binary shipped by Facts (ADR-0008, superseding ADR-0004). There is no `facter` alias; the facter-named *inputs* (`facter.conf` paths, `FACTER_*` environment facts, puppetlabs fact directories) keep working as the compatibility tier of the input surface, with the facts-native names (`facts.conf`, `FACTS_*`, `/etc/facts/facts.d` and friends) taking precedence.
+The CLI binary shipped by Facts (ADR-0008, superseding ADR-0004). There is no `facter` alias; the facter-named *inputs* (`facter.conf` paths, `FACTER_*` environment facts, puppetlabs fact directories) keep working as the compatibility tier of the input surface, with `facts.conf` and `FACTS_*` taking precedence. Facter-compatible default directories can override Facts-native files for all names by default. When present, `global.allow-facter-overrides` limits overrides to the listed fact names.
 
 ### Facts
 

@@ -292,3 +292,46 @@ func TestSnapshotReturnedMutableValuesDoNotAffectSnapshot(t *testing.T) {
 func sameMap(a, b map[string]any) bool {
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
+
+func TestEscapedRootDistinguishesMergedAndNilFacts(t *testing.T) {
+	facts := []ResolvedFact{{Name: "site.links", Type: "external", Value: 12}}
+	for _, force := range []bool{false, true} {
+		p := NewProjection(facts, force)
+		p.disabled = map[string]bool{`site\.links`: true}
+		if _, ok := p.LookupValue("site.links"); ok != force {
+			t.Fatalf("merged visibility = %v, force = %v", ok, force)
+		}
+	}
+	facts[0].Value = nil
+	if v, ok := NewProjection(facts, false).LookupValue(`site\.links`); v != nil || !ok {
+		t.Fatalf("nil root = %v, %v", v, ok)
+	}
+}
+
+func TestTimingUsesWinningSourceAndSlowestChild(t *testing.T) {
+	sources := []ResolvedFact{
+		{Name: "inventory.host", Value: "shadowed", elapsed: 90},
+		{Name: "inventory.region", Value: "west", elapsed: 25},
+		{Name: "inventory.host", Value: "active", Type: "external", elapsed: 10},
+		{Name: "inventory.host.rejected", Value: "blocked", Type: "external", elapsed: 100},
+		{Name: "blank", Value: nil, Type: "external", elapsed: 30},
+	}
+	p := NewProjection(sources, true)
+	p.timings = make(factTimings)
+	selected := p.selectFacts([]string{"inventory.host", "inventory", "inventory.missing", "inventory.host", "blank"})
+
+	for i, want := range []int64{10, 25, 0, 10, 30} {
+		if got := selected[i].elapsed.Nanoseconds(); got != want {
+			t.Errorf("%s took %d ns, want %d", selected[i].UserQuery, got, want)
+		}
+	}
+}
+
+func TestTimingWildcardSource(t *testing.T) {
+	p := NewProjection([]ResolvedFact{{Name: "sensor_.*", Type: "external", Value: map[string]any{"sensor_one": true}, elapsed: 42}}, false)
+	p.timings = make(factTimings)
+	got := p.selectFacts([]string{"sensor_one"})[0]
+	if ValueForQuery(got) != true || got.elapsed != 42 {
+		t.Fatalf("wildcard result = %#v", got)
+	}
+}
