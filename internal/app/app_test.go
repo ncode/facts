@@ -365,13 +365,20 @@ func TestRun_rejectsInvalidOptionPairsFromConfig(t *testing.T) {
 	}
 }
 
+func externalTestShell() string {
+	if runtime.GOOS == "plan9" {
+		return "/bin/ape/sh"
+	}
+	return "/bin/sh"
+}
+
 func TestRun_externalExecutableStderrIsWrittenAsWarning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("exercises POSIX execute-bit and shebang semantics; covered on the POSIX platform gates")
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	content := "#!/bin/sh\nprintf 'script_one=two\\n'\nprintf 'some error' >&2\n"
+	content := "#!" + externalTestShell() + "\necho 'script_one=two'\necho 'some error' >&2\n"
 	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +402,7 @@ func TestRun_colorOutputsYellowWarnings(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "site_fact")
-	content := "#!/bin/sh\nprintf 'script_one=two\\n'\nprintf 'some error' >&2\n"
+	content := "#!" + externalTestShell() + "\necho 'script_one=two'\necho 'some error' >&2\n"
 	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1430,7 +1437,8 @@ func TestRun_queryExecutableExternalFact(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dynamic_fact")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'dynamic_owner=platform\\n'\n"), 0o700); err != nil {
+	content := "#!" + externalTestShell() + "\necho 'dynamic_owner=platform'\n"
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
@@ -1812,7 +1820,11 @@ func TestRun_noBlockIgnoresConfiguredBlocklist(t *testing.T) {
 	if !ok {
 		t.Fatalf("stdout = %q, want networking present with --no-block", stdout.String())
 	}
-	for _, key := range []string{"hostname", "fqdn"} {
+	keys := []string{"hostname", "fqdn"}
+	if runtime.GOOS == "plan9" {
+		keys = []string{"hostname", "primary"}
+	}
+	for _, key := range keys {
 		if _, ok := networking[key]; !ok {
 			t.Fatalf("stdout = %q, want networking.%s present with --no-block", stdout.String(), key)
 		}

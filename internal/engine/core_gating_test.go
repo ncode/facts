@@ -58,7 +58,9 @@ func TestBuildCoreFacts_multiOutputCategoryStaysEager(t *testing.T) {
 
 func TestBuildCoreFacts_multiOutputSubfactStaysEagerThenPruned(t *testing.T) {
 	disabled := map[string]bool{"os.release": true}
-	facts := buildCoreFacts(NewSession(), disabled)
+	host := newGatingProbeHost()
+	host.files = map[string][]byte{"/etc/os-release": []byte("NAME=Debian\nID=debian\nVERSION_ID=12\n")}
+	facts := buildCoreFacts(gatingProbeSession(host), disabled)
 	// The resolver still runs (os.name present) and still emits os.release;
 	// only the later FilterDisabledFacts prunes the disabled sub-fact.
 	var sawName, sawRelease bool

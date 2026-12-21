@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,17 +32,24 @@ func TestMetadataClientRejectsRedirect(t *testing.T) {
 	if client.CheckRedirect == nil || !errors.Is(client.CheckRedirect(nil, nil), http.ErrUseLastResponse) {
 		t.Fatal("redirect refusal must be configured before making a request")
 	}
-	var followups atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	var requests, followups atomic.Int32
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/" {
+			requests.Add(1)
 			http.Redirect(w, req, "/next", http.StatusFound)
 			return
 		}
 		followups.Add(1)
 	}))
 	t.Cleanup(server.Close)
+	if runtime.GOOS == "plan9" {
+		client.Transport = server.Client().Transport
+	}
 	if _, _, ok := fetchMetadata(t.Context(), client, http.MethodGet, server.URL, nil); ok {
 		t.Error("redirect returned available metadata")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("initial requests = %d, want one", got)
 	}
 	if got := followups.Load(); got != 0 {
 		t.Errorf("follow-up requests = %d, want zero", got)
@@ -49,18 +58,19 @@ func TestMetadataClientRejectsRedirect(t *testing.T) {
 
 func TestMetadataClientReusesConnectionsAndExpiresIdleOnes(t *testing.T) {
 	closed := make(chan struct{}, 2)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := startMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("metadata"))
-	}))
-	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+	}), func(_ net.Conn, state http.ConnState) {
 		if state == http.StateClosed {
 			closed <- struct{}{}
 		}
-	}
-	server.Start()
+	})
 	t.Cleanup(server.Close)
 	first, second := newMetadataHTTPClient(time.Second), newMetadataHTTPClient(time.Second)
 	transport := first.Transport.(*http.Transport).Clone()
+	if runtime.GOOS == "plan9" {
+		transport.DialContext = server.Client().Transport.(*http.Transport).DialContext
+	}
 	transport.IdleConnTimeout = 500 * time.Millisecond
 	first.Transport, second.Transport = transport, transport
 	for i, client := range []*http.Client{first, second} {
@@ -97,7 +107,7 @@ func TestNewMetadataHTTPClientIsProxyLess(t *testing.T) {
 }
 
 func TestFetchMetadataReturnsBodyAndHeadersOn200(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("X-Token"); got != "secret" {
 			t.Fatalf("X-Token = %q, want secret (headers not passed through)", got)
 		}
@@ -120,7 +130,7 @@ func TestFetchMetadataReturnsBodyAndHeadersOn200(t *testing.T) {
 }
 
 func TestFetchMetadataFailsClosedOnNon200(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "nope", http.StatusForbidden)
 	}))
 	t.Cleanup(server.Close)
@@ -141,7 +151,7 @@ func TestFetchMetadataFailsClosedOnRequestBuildError(t *testing.T) {
 }
 
 func TestFetchMetadataFailsClosedOnTransportError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server := newMetadataTestServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	url := server.URL
 	server.Close() // nothing is listening now
 
@@ -151,7 +161,7 @@ func TestFetchMetadataFailsClosedOnTransportError(t *testing.T) {
 }
 
 func TestFetchMetadataCapsBodyAtOneMebibyte(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(strings.Repeat("a", metadataMaxBodyBytes+4096)))
 	}))
 	t.Cleanup(server.Close)
@@ -163,4 +173,58 @@ func TestFetchMetadataCapsBodyAtOneMebibyte(t *testing.T) {
 	if len(body) != metadataMaxBodyBytes {
 		t.Fatalf("body length = %d, want capped at %d", len(body), metadataMaxBodyBytes)
 	}
+}
+
+func newMetadataTestServer(handler http.Handler) *httptest.Server {
+	return startMetadataTestServer(handler, nil)
+}
+
+func startMetadataTestServer(handler http.Handler, state func(net.Conn, http.ConnState)) *httptest.Server {
+	if runtime.GOOS != "plan9" {
+		s := httptest.NewUnstartedServer(handler)
+		s.Config.ConnState = state
+		s.Start()
+		return s
+	}
+	// Plan 9 may have no TCP loopback interface. Keep real HTTP over net.Pipe.
+	l := &metadataListener{connections: make(chan net.Conn), done: make(chan struct{})}
+	s := &httptest.Server{Listener: l, Config: &http.Server{Handler: handler, ConnState: state}}
+	s.Start()
+	s.Client().Transport.(*http.Transport).DialContext = l.dial
+	return s
+}
+
+type metadataListener struct {
+	connections chan net.Conn
+	done        chan struct{}
+	once        sync.Once
+}
+
+func (l *metadataListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+func (l *metadataListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+func (l *metadataListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.connections:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+func (l *metadataListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.connections <- server:
+		return client, nil
+	case <-l.done:
+	case <-ctx.Done():
+	}
+	client.Close()
+	server.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, net.ErrClosed
 }

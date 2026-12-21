@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -18,7 +17,7 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestLinuxGCEFactsFetchRecursiveMetadataAndNormalizeInstance(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.String() != "/?recursive=true&alt=json" {
 			t.Errorf("request URL = %q, want recursive JSON metadata endpoint", r.URL.String())
 			http.Error(w, "unexpected metadata endpoint", http.StatusBadRequest)
@@ -80,7 +79,7 @@ func TestLinuxGCEFactsFetchRecursiveMetadataAndNormalizeInstance(t *testing.T) {
 }
 
 func TestLinuxGCEFactsSendsAcceptJSONHeaderLikeRubyResolver(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Accept"); got != "application/json" {
 			t.Fatalf("Accept = %q, want application/json", got)
 		}
@@ -96,7 +95,7 @@ func TestLinuxGCEFactsSendsAcceptJSONHeaderLikeRubyResolver(t *testing.T) {
 }
 
 func TestLinuxGCEFactsSkipInvalidMetadata(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Metadata-Flavor", "Google")
 		_, _ = w.Write([]byte(`not json`))
 	}))
@@ -110,7 +109,7 @@ func TestLinuxGCEFactsSkipInvalidMetadata(t *testing.T) {
 }
 
 func TestLinuxGCEFactsRequireGoogleMetadataFlavor(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Metadata-Flavor", "NotGoogle")
 		_, _ = w.Write([]byte(`{"some":"metadata"}`))
 	}))
@@ -125,7 +124,7 @@ func TestLinuxGCEFactsRequireGoogleMetadataFlavor(t *testing.T) {
 
 func TestLinuxGCEFactsSkipsMetadataWhenBIOSVendorIsNotGoogleLikeRuby(t *testing.T) {
 	var requested atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		requested.Store(true)
 	}))
 	t.Cleanup(server.Close)
@@ -141,7 +140,7 @@ func TestLinuxGCEFactsSkipsMetadataWhenBIOSVendorIsNotGoogleLikeRuby(t *testing.
 }
 
 func TestLinuxGCEFactsFetchesMetadataForGoogleBIOSVendor(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.String() != "/?recursive=true&alt=json" {
 			t.Errorf("request URL = %q, want recursive JSON metadata endpoint", r.URL.String())
 			http.Error(w, "unexpected metadata endpoint", http.StatusBadRequest)
@@ -178,7 +177,7 @@ func TestLinuxGCEFactsSkipNonLinuxPlatform(t *testing.T) {
 }
 
 func TestPlatformGCEFactsFetchesWindowsMetadataWhenVirtualizationIsGCELikeRuby(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.String() != "/?recursive=true&alt=json" {
 			t.Fatalf("request URL = %q, want recursive JSON metadata endpoint", r.URL.String())
 		}

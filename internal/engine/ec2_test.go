@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -24,7 +23,7 @@ func TestEC2Metadata_skipsCredentialBranches(t *testing.T) {
 		"/latest/meta-data/identity-credentials/ec2/":     "info\nsecurity-credentials",
 		"/latest/meta-data/identity-credentials/ec2/info": "identity-info",
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/security-credentials") {
 			excludedRequests.Add(1)
 			http.NotFound(w, r)
@@ -72,7 +71,7 @@ func TestEC2Metadata_skipsCredentialBranches(t *testing.T) {
 
 func TestEC2Metadata_fetchesRecursiveMetadataWithIMDSv2Token(t *testing.T) {
 	requests := map[string]string{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests[r.Method+" "+r.URL.Path] = r.Header.Get("X-aws-ec2-metadata-token")
 		switch r.Method + " " + r.URL.Path {
 		case "PUT /latest/api/token":
@@ -127,7 +126,7 @@ func TestEC2Metadata_fetchesRecursiveMetadataWithIMDSv2Token(t *testing.T) {
 
 func TestEC2Metadata_refreshesExpiredIMDSv2Token(t *testing.T) {
 	putRequests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "PUT /latest/api/token":
 			putRequests++
@@ -157,7 +156,7 @@ func TestEC2Metadata_refreshesExpiredIMDSv2Token(t *testing.T) {
 }
 
 func TestEC2Metadata_fallsBackToIMDSv1AndKeepsMissingLeafEmpty(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-aws-ec2-metadata-token") != "" {
 			t.Fatalf("unexpected IMDS token header %q", r.Header.Get("X-aws-ec2-metadata-token"))
 		}
@@ -185,7 +184,7 @@ func TestEC2Metadata_fallsBackToIMDSv1AndKeepsMissingLeafEmpty(t *testing.T) {
 }
 
 func TestEC2Userdata_returnsEmptyOnHTTPError(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
+	server := newMetadataTestServer(http.NotFoundHandler())
 	defer server.Close()
 
 	client := newEC2Client(server.URL+"/latest", server.Client())
@@ -207,7 +206,7 @@ func TestEC2Facts_onlyReturnsFactsForAWSHypervisors(t *testing.T) {
 }
 
 func TestEC2Facts_returnsNilFactsForEmptyAWSMetadata(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
@@ -224,7 +223,7 @@ func TestEC2Facts_returnsNilFactsForEmptyAWSMetadata(t *testing.T) {
 }
 
 func TestEC2Facts_returnsMetadataAndUserdataForAWSHypervisors(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "PUT /latest/api/token":
 			_, _ = w.Write([]byte("v2-token"))
@@ -385,7 +384,7 @@ func TestFileExecutableRequiresRegularExecutableFile(t *testing.T) {
 }
 
 func TestLinuxGCEFacts_fetchesMetadataAndCloudProvider(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Metadata-Flavor"); got != "Google" {
 			t.Fatalf("Metadata-Flavor = %q, want Google", got)
 		}

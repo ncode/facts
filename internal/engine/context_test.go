@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
@@ -36,7 +35,7 @@ func TestLoadExternalCommandFactsHonorsCancelledContext(t *testing.T) {
 }
 
 func TestCloudMetadataClientsHonorCancelledContext(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s with cancelled context", r.URL.Path)
 	}))
 	defer server.Close()

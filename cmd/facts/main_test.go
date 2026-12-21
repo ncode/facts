@@ -232,7 +232,11 @@ func TestFactsCommand_externalFactRecursionGuard(t *testing.T) {
 	bin := buildFactsCommand(t)
 	dir := t.TempDir()
 	script := filepath.Join(dir, "recursive_fact")
-	content := "#!/bin/sh\n\"" + bin + "\" --external-dir \"" + dir + "\" os >/dev/null\nprintf 'recursive_fact=ok\\n'\n"
+	shell := "/bin/sh"
+	if runtime.GOOS == "plan9" {
+		shell = "/bin/ape/sh"
+	}
+	content := "#!" + shell + "\n\"" + bin + "\" --external-dir \"" + dir + "\" os >/dev/null\necho 'recursive_fact=ok'\n"
 	if err := os.WriteFile(script, []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}

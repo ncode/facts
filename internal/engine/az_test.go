@@ -3,12 +3,11 @@ package engine
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
 func TestAzureFactsFetchMetadataAndCloudProvider(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.String() != "/metadata/instance?api-version=2020-09-01" {
 			t.Fatalf("request URL = %q, want Azure instance metadata endpoint", r.URL.String())
 		}
@@ -36,7 +35,7 @@ func TestAzureFactsFetchMetadataAndCloudProvider(t *testing.T) {
 }
 
 func TestAzureFactsRequireHyperVVirtualization(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("Azure metadata endpoint should not be called outside Hyper-V")
 	}))
 	t.Cleanup(server.Close)
@@ -50,7 +49,7 @@ func TestAzureFactsRequireHyperVVirtualization(t *testing.T) {
 }
 
 func TestAzureFactsReturnNilMetadataForEmptyAzureResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(server.Close)
@@ -67,7 +66,7 @@ func TestAzureFactsReturnNilMetadataForEmptyAzureResponse(t *testing.T) {
 }
 
 func TestAzureFactsSkipInvalidMetadata(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newMetadataTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`not json`))
 	}))
 	t.Cleanup(server.Close)

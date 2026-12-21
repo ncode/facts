@@ -141,6 +141,15 @@ func TestCoreFacts_includeMemoryUsageAndSwap(t *testing.T) {
 	if !ok {
 		t.Fatalf("memory.system fact = %#v, want map", memory["system"])
 	}
+	if runtime.GOOS == "plan9" {
+		if len(system) != 2 || system["total"] == nil || system["total_bytes"] == nil {
+			t.Fatalf("memory.system = %#v, want only Plan 9 totals", system)
+		}
+		if _, ok := memory["swap"]; ok {
+			t.Fatal("unexpected swap on Plan 9")
+		}
+		return
+	}
 	for _, key := range []string{"available", "available_bytes", "capacity", "total", "total_bytes", "used", "used_bytes"} {
 		if _, ok := system[key]; !ok {
 			t.Fatalf("memory.system = %#v, want key %q", system, key)
