@@ -15,6 +15,11 @@
 // Registered facts are fixed at construction via [WithFact]; once built,
 // nothing mutates.
 //
+// Literal queries and wildcards under a known core root scope core work to
+// matching resolvers. Unfiltered discovery and wildcards with an unknown or
+// ambiguous root can run all core resolvers. Use [WithoutCoreFacts] for an
+// inventory limited to registered facts and explicitly enabled external sources.
+//
 // Resolution is explicit: [Engine.Discover] runs the configured resolvers and
 // returns an immutable [Snapshot] of the canonical tree. Freshness is
 // obtained by discovering again — the caller's Snapshot is the cache. Both

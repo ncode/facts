@@ -174,3 +174,31 @@ func TestDiscoveryExternalDirsResolutionOrder(t *testing.T) {
 		})
 	}
 }
+
+type countingEnvironment struct {
+	*fakeHostOS
+	reads int
+}
+
+func (h *countingEnvironment) environ() []string {
+	h.reads++
+	return h.fakeHostOS.environ()
+}
+
+func TestCoreOptOutDoesNotPlanAmbientAccess(t *testing.T) {
+	for _, facts := range [][]ProgrammaticFact{nil, {{Name: "registered"}}} {
+		host := &countingEnvironment{fakeHostOS: &fakeHostOS{environEntries: []string{"FACTS_DISABLE=registered"}}}
+		s := NewSessionContext(t.Context())
+		s.host = host
+		eng, err := NewEngine(EngineConfig{NoCoreFacts: true, Facts: facts, Defaults: &DiscoveryDefaults{
+			NativeConfigPath: "unused.conf", ExternalFactDirs: []string{"unused.d"}, CachePath: "unused-cache",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, failures := eng.planDiscovery(s, nil)
+		if len(failures) != 0 || plan.includeEnv || plan.useCache || len(plan.externalDirs) != 0 || host.reads != 0 {
+			t.Fatalf("unexpected ambient plan: %+v, failures=%v environment reads=%d", plan, failures, host.reads)
+		}
+	}
+}

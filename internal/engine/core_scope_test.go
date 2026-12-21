@@ -183,3 +183,41 @@ func TestWindowsScopedInventorySelectsOnlyContributingProbes(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverCoreCalls(t *testing.T) {
+	descriptors := slices.Clone(coreFactDescriptors)
+	calls := make([]int, len(descriptors))
+	for i := range descriptors {
+		descriptors[i].assemble = func(*coreFactBuild) []ResolvedFact {
+			calls[i]++
+			return nil
+		}
+	}
+	for _, skip := range []bool{false, true} {
+		eng, err := NewEngine(EngineConfig{NoCoreFacts: skip})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			queries []string
+			root    string
+		}{
+			{nil, ""}, {[]string{"app_version"}, "app_version"}, {[]string{"os.name"}, "os"},
+			{[]string{"os", "os.name"}, "os"}, {[]string{"os.*"}, "os"}, {[]string{"app.*"}, ""}, {[]string{"*"}, ""},
+		} {
+			clear(calls)
+			if _, err := eng.discover(NewSessionContext(t.Context()), descriptors, tc.queries); err != nil {
+				t.Fatal(err)
+			}
+			for i, d := range descriptors {
+				want := 0
+				if !skip && (tc.root == "" || slices.Contains(d.emittedRoots, tc.root)) {
+					want = 1
+				}
+				if calls[i] != want {
+					t.Errorf("skip=%v queries=%v descriptor=%s calls=%d want %d", skip, tc.queries, d.root, calls[i], want)
+				}
+			}
+		}
+	}
+}

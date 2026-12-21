@@ -850,3 +850,104 @@ func TestSnapshotEscapedDot(t *testing.T) {
 		t.Fatalf("MTU = %v, %v", got, err)
 	}
 }
+
+func ExampleWithoutCoreFacts() {
+	eng, err := New(WithoutCoreFacts(), WithFact("app_version", func(context.Context) (any, error) {
+		return "1.2.3", nil
+	}))
+	if err != nil {
+		panic(err)
+	}
+	snap, err := eng.Discover(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(snap.Tree())
+	// Output: map[app_version:1.2.3]
+}
+
+func TestWithoutCoreFacts(t *testing.T) {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "FACTS") || strings.HasPrefix(strings.ToUpper(key), "FACTER") {
+			t.Setenv(key, "")
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Setenv("FACTS_inventory_probe", "ambient")
+	dir := t.TempDir()
+	writeTestFile(t, dir, "inventory.json", `{"facterversion":"external"}`)
+	config := writeTestFile(t, t.TempDir(), "facts.conf", `facts: { disable: ["blocked"] }`)
+	defaults := func(cfg *engine.EngineConfig) error {
+		cfg.Defaults = &engine.DiscoveryDefaults{NativeConfigPath: config, ExternalFactDirs: []string{dir}}
+		return nil
+	}
+	registered := WithFact("facterversion", func(context.Context) (any, error) { return "registered", nil })
+	blocked := WithFact("blocked", func(context.Context) (any, error) { t.Fatal("disabled resolver ran"); return nil, nil })
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		want map[string]any
+	}{
+		{"empty", []Option{WithoutCoreFacts()}, map[string]any{}},
+		{"registered", []Option{WithoutCoreFacts(), registered, WithoutCoreFacts()}, map[string]any{"facterversion": "registered"}},
+		{"external", []Option{WithoutCoreFacts(), WithExternalDirs(dir)}, map[string]any{"facterversion": "external"}},
+		{"mixed", []Option{WithoutCoreFacts(), registered, WithExternalDirs(dir)}, map[string]any{"facterversion": "external"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, err := New(append(tc.opts, defaults)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, err := eng.Discover(t.Context())
+			if err != nil || !reflect.DeepEqual(snap.Tree(), tc.want) {
+				t.Fatalf("inventory = %v, %v, want %v", snap.Tree(), err, tc.want)
+			}
+		})
+	}
+	for _, opts := range [][]Option{{WithoutCoreFacts(), WithSystemDefaults()}, {WithSystemDefaults(), WithoutCoreFacts()}} {
+		eng, err := New(append(opts, defaults, blocked)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := eng.Discover(t.Context(), "inventory_probe", "facterversion", "blocked", "os")
+		if err != nil || snap.Tree()["inventory_probe"] != "ambient" || snap.Tree()["facterversion"] != "external" || snap.Tree()["os"] != nil {
+			t.Fatalf("system inventory = %v, %v", snap.Tree(), err)
+		}
+	}
+}
+
+func TestWithoutCoreFactsPartialRefresh(t *testing.T) {
+	failure := errors.New("unavailable")
+	eng, err := New(WithoutCoreFacts(),
+		WithFact("os", func(context.Context) (any, error) { return "registered", nil }),
+		WithFact("unset", func(context.Context) (any, error) { return nil, nil }),
+		WithFact("failed", func(context.Context) (any, error) { return nil, failure }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			snap, err := eng.Discover(t.Context())
+			if !errors.Is(err, failure) {
+				t.Errorf("failure = %v", err)
+			}
+			if v, err := snap.Value("unset"); v != nil || err != nil {
+				t.Errorf("unset = %v, %v", v, err)
+			}
+			for _, name := range []string{"failed", "missing", "facterversion"} {
+				if _, err := snap.Value(name); !errors.Is(err, ErrFactNotFound) {
+					t.Errorf("%s = %v", name, err)
+				}
+			}
+			delete(snap.Tree(), "os")
+			if v, err := snap.Value("os"); v != "registered" || err != nil {
+				t.Errorf("os = %v, %v", v, err)
+			}
+		})
+	}
+	wg.Wait()
+}

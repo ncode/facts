@@ -47,6 +47,17 @@ func New(opts ...Option) (*Engine, error) {
 	return &Engine{inner: inner}, nil
 }
 
+// WithoutCoreFacts skips all core resolvers and their cache lookups.
+// Registered and external facts still participate, even under core names.
+// The option is idempotent and takes effect regardless of option order,
+// including with WithSystemDefaults. Alone it yields an empty snapshot.
+func WithoutCoreFacts() Option {
+	return func(cfg *engine.EngineConfig) error {
+		cfg.NoCoreFacts = true
+		return nil
+	}
+}
+
 // WithConfigFile opts into reading the given config file (facter.conf
 // semantics), honoring its fact directories, toggles, blocklists, and cache
 // TTLs with the same semantics as the facts CLI.

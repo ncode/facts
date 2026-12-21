@@ -25,6 +25,8 @@ type ProgrammaticFact struct {
 // directories, no script execution, no environment facts, no persistent
 // cache.
 type EngineConfig struct {
+	// NoCoreFacts skips core resolution, including core cache lookups.
+	NoCoreFacts bool
 	// ConfigFile opts into reading the given facter.conf, honoring its
 	// global.external-dir, no-external-facts toggle, fact blocklists,
 	// and cache TTLs with CLI-identical semantics.
@@ -167,10 +169,11 @@ func (e *Engine) warnOnce(message string) {
 // the context ends discovery early). Not-applicable facts are absent, never
 // errors.
 func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s := NewSessionContext(ctx)
+	return e.discover(NewSessionContext(ctx), coreFactDescriptors, queries)
+}
+
+func (e *Engine) discover(s *Session, descriptors []coreFactDescriptor, queries []string) (*Snapshot, error) {
+	ctx := s.Context()
 	s.logger = e.logger
 	s.timing = e.cfg.Timing
 
@@ -308,7 +311,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 		registeredFacts = append(registeredFacts, resolvedFact)
 		recordTiming(start, registeredFacts[len(registeredFacts)-1:])
 	}
-	if ctx.Err() != nil {
+	if e.cfg.NoCoreFacts || ctx.Err() != nil {
 		facts = append(registeredFacts, externalFacts...)
 		return finish()
 	}
@@ -331,7 +334,7 @@ func (e *Engine) Discover(ctx context.Context, queries ...string) (*Snapshot, er
 			roots[root] = nil
 		}
 	}
-	facts = buildPlannedCoreFacts(s, plan.disabledFacts, roots, cachedCore)
+	facts = resolveCoreFactDescriptors(newCoreFactBuild(s), plan.disabledFacts, descriptors, roots, cachedCore)
 	facts = append(facts, registeredFacts...)
 	facts = append(facts, externalFacts...)
 	return finish()
