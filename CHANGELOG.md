@@ -4,6 +4,9 @@
 
 ### Added
 
+- Use `facts.WithoutCoreFacts()` for registered or external inventory without
+  running core resolvers. Existing callers need no changes.
+
 - Use `global.allow-facter-overrides = ["site"]` to let Facter-compatible
   files override only `site` in the native default directory. An empty list
   protects all native names. Omitting the key preserves existing precedence.

@@ -495,3 +495,31 @@ func TestWithCache_returnsRegisteredValuesWithoutAJSONRepresentation(t *testing.
 		t.Errorf("value = %#v, %v, want %#v", got, err, want)
 	}
 }
+
+func TestWithoutCoreFactsWarmCache(t *testing.T) {
+	dir, defaults := cacheDefaults(t)
+	opts := []Option{defaults, WithConfigFile(writeTTLConfig(t, "facterversion")), WithCache()}
+	core, err := New(opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.Discover(t.Context(), "facterversion"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOnlyNamedCacheValue(t, dir); got != engine.Version {
+		t.Fatalf("cached version = %v", got)
+	}
+	eng, err := New(append(opts, WithoutCoreFacts())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, queries := range [][]string{nil, {"facterversion"}, {"facterversion", "facterversion"}, {"unknown"}, {"os.*"}, {"app.*"}, {"*"}} {
+		snap, err := eng.Discover(t.Context(), queries...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := snap.Value("facterversion"); !errors.Is(err, ErrFactNotFound) {
+			t.Fatalf("queries=%v, lookup error %v", queries, err)
+		}
+	}
+}
