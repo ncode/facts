@@ -29,6 +29,7 @@ type EngineConfig struct {
 	NoCoreFacts      bool
 	ExternalSelector ExternalSelector
 	ExternalExecutor ExternalExecutor
+	ExternalFormat   ExternalFormat
 	// ConfigFile opts into reading the given facter.conf, honoring its
 	// global.external-dir, no-external-facts toggle, fact blocklists,
 	// and cache TTLs with CLI-identical semantics.
@@ -225,7 +226,7 @@ func (e *Engine) discover(s *Session, descriptors []coreFactDescriptor, queries 
 			}
 			facts = selectQueries(false)
 		}
-		snapshot := newSnapshot(facts, s.logger)
+		snapshot := newSnapshotForMode(facts, s.logger, plan.loaderMode)
 		snapshot.projection.disabled = plan.disabledFacts
 		pruneLiteralRoots(snapshot.tree, plan.disabledFacts)
 		snapshot.dottedSelection = cloneFacts(dottedSelection)
@@ -238,6 +239,7 @@ func (e *Engine) discover(s *Session, descriptors []coreFactDescriptor, queries 
 			e.warnOnce("Recursion detected while resolving external facts; executable external facts will be skipped")
 		}
 		loader := externalFactLoader{
+			format:      e.cfg.ExternalFormat,
 			selector:    e.cfg.ExternalSelector,
 			executor:    e.cfg.ExternalExecutor,
 			s:           s,

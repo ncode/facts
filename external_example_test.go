@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/ncode/facts"
@@ -60,4 +61,35 @@ func ExampleWithExternalExecutor() {
 		panic(err)
 	}
 	fmt.Println(snap.Tree())
+}
+
+func ExampleWithExternalFormat() {
+	dir, err := os.MkdirTemp("", "inventory")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+	name := "collector"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0700); err != nil {
+		panic(err)
+	}
+	run := func(ctx context.Context, file facts.ExternalSource, stdout, stderr io.Writer) error {
+		_, err := io.WriteString(stdout, `{"healthy":true}`)
+		return err
+	}
+	eng, err := facts.New(facts.WithoutCoreFacts(), facts.WithExternalDirs(dir), facts.WithExternalExecutor(run), facts.WithExternalFormat(facts.JSONOnly))
+	if err != nil {
+		panic(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	snap, err := eng.Discover(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(snap.Tree()["healthy"])
+	// Output: true
 }

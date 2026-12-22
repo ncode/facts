@@ -66,7 +66,7 @@ func (l externalFactLoader) sources(yield func(externalCandidate, error) bool) {
 	}
 	ids, err := l.selector(ctx, view)
 	if err != nil {
-		yield(externalCandidate{}, err)
+		yield(externalCandidate{}, selectionError(err))
 		return
 	}
 	if ctx.Err() != nil {
@@ -78,7 +78,7 @@ func (l externalFactLoader) sources(yield func(externalCandidate, error) bool) {
 	}
 	chosen := slices.DeleteFunc(candidates, func(c externalCandidate) bool { return !selected[c.ID] })
 	if len(chosen) != len(ids) {
-		yield(externalCandidate{}, errors.New("invalid or duplicate external source ID"))
+		yield(externalCandidate{}, selectionError(ErrExternalSelection))
 		return
 	}
 	for _, candidate := range chosen {

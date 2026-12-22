@@ -67,3 +67,50 @@ func WithExternalExecutor(run ExternalExecutor) Option {
 		return nil
 	}
 }
+
+// ExternalFormat controls executable stdout only. Static files keep their formats.
+type ExternalFormat = engine.ExternalFormat
+
+const (
+	// ExternalAuto retains the default YAML mapping and key-value detection.
+	ExternalAuto = engine.ExternalAuto
+	// JSONOnly requires one JSON object followed only by whitespace.
+	JSONOnly = engine.JSONOnly
+)
+
+// WithExternalFormat selects a policy for built-in and custom executors.
+// Repeating a policy is harmless. Conflicting or unknown policies fail at New.
+// Built-in executable caches are separate for each policy.
+func WithExternalFormat(format ExternalFormat) Option {
+	return func(cfg *engine.EngineConfig) error {
+		if format != ExternalAuto && format != JSONOnly {
+			return errors.New("facts: invalid external format")
+		}
+		if cfg.ExternalFormat != "" && cfg.ExternalFormat != format {
+			return errors.New("facts: conflicting external formats")
+		}
+		cfg.ExternalFormat = format
+		return nil
+	}
+}
+
+// ExternalError identifies the failure Kind and the source basename when
+// available. Use errors.As for details and errors.Is to inspect joined errors.
+// Callback and parser messages are omitted to avoid exposing external data.
+// Parent cancellation and deadlines remain inspectable as context errors.
+type ExternalError = engine.ExternalError
+
+var (
+	// ErrNoExternalSource can be returned by a selector requiring a source.
+	ErrNoExternalSource = engine.ErrNoExternalSource
+	// ErrExternalSelection indicates rejection or an invalid set of IDs.
+	ErrExternalSelection = engine.ErrExternalSelection
+	// ErrExternalExecution indicates a command failure.
+	ErrExternalExecution = engine.ErrExternalExecution
+	// ErrExternalTimeout indicates the command's own time limit expired.
+	ErrExternalTimeout = engine.ErrExternalTimeout
+	// ErrExternalOutputLimit indicates excessive output or an oversized file.
+	ErrExternalOutputLimit = engine.ErrExternalFactTooLarge
+	// ErrExternalDecode indicates a reported parse or fact validation failure.
+	ErrExternalDecode = engine.ErrExternalDecode
+)

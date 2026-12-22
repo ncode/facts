@@ -4,6 +4,12 @@
 
 ### Added
 
+- Use `facts.WithExternalFormat(facts.JSONOnly)` to require one JSON object
+  from each executable. Built-in runners cache each decoding policy separately.
+- Library users can inspect `facts.ExternalError` with `errors.As` and match
+  categories with `errors.Is`. Migrate from parsing diagnostic text. Library
+  warnings now omit command stderr in all modes. CLI warnings are unchanged.
+
 - Select eligible external files before loading with `facts.WithExternalSelector`
   or supply a bounded runner with `facts.WithExternalExecutor`. Both are opt-in.
   Existing callers need no changes. Custom execution bypasses persistent caching.

@@ -10,7 +10,11 @@ The Go port SHALL support Ruby-compatible external fact loading for supported-pl
 
 #### Scenario: External fact loading
 - **WHEN** external facts are loaded from environment variables, text files, JSON files, YAML files, executable scripts, PowerShell scripts, configured paths, default paths, or blocked paths
-- **THEN** the Go port MUST match Ruby behavior for name normalization, structured value normalization, parser diagnostics, executable stderr warnings, recursive-resolution guards, timeout handling, null-byte rejection, blocklist handling, and precedence over core and registered facts
+- **THEN** the Go port MUST match Ruby behavior for name normalization, structured value normalization, CLI parser diagnostics, CLI executable stderr warnings, recursive-resolution guards, timeout handling, null-byte rejection, blocklist handling, and precedence over core and registered facts
+
+#### Scenario: External diagnostics differ by audience
+- **WHEN** identical commands succeed with stderr under the CLI and the library
+- **THEN** the CLI MUST retain compatible warning text and the library MUST issue a sanitized warning with the same severity
 
 #### Scenario: CLI and library loader modes are explicit
 - **WHEN** external facts are resolved through the `facts` CLI and through a library Engine configured with explicit external directories or system defaults
