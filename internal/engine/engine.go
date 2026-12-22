@@ -26,7 +26,9 @@ type ProgrammaticFact struct {
 // cache.
 type EngineConfig struct {
 	// NoCoreFacts skips core resolution, including core cache lookups.
-	NoCoreFacts bool
+	NoCoreFacts      bool
+	ExternalSelector ExternalSelector
+	ExternalExecutor ExternalExecutor
 	// ConfigFile opts into reading the given facter.conf, honoring its
 	// global.external-dir, no-external-facts toggle, fact blocklists,
 	// and cache TTLs with CLI-identical semantics.
@@ -236,6 +238,8 @@ func (e *Engine) discover(s *Session, descriptors []coreFactDescriptor, queries 
 			e.warnOnce("Recursion detected while resolving external facts; executable external facts will be skipped")
 		}
 		loader := externalFactLoader{
+			selector:    e.cfg.ExternalSelector,
+			executor:    e.cfg.ExternalExecutor,
 			s:           s,
 			dirs:        plan.externalDirs,
 			overrides:   plan.overrides,

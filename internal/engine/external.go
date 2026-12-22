@@ -89,6 +89,8 @@ func (externalFactOSHost) externalFactResolutionRunning() bool {
 }
 
 type externalFactLoader struct {
+	selector    ExternalSelector
+	executor    ExternalExecutor
 	s           *Session
 	mode        externalFactLoaderMode
 	dirs        []string
@@ -141,17 +143,30 @@ func (l externalFactLoader) load() ([]ResolvedFact, error) {
 	return facts, nil
 }
 
-func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
-	facts := []ResolvedFact{}
-	var failures []error
-	var nativeNames map[string]int
+func (l externalFactLoader) walk(yield func(externalCandidate, error) bool) {
 	for i, dir := range l.dirs {
-		// The first default directory is native. Keep execution order independent of precedence.
-		if i == 1 && l.overrides != nil {
-			nativeNames = factWinnerIndexes(facts)
-			for _, name := range l.overrides {
-				delete(nativeNames, name)
+		if l.s.Context().Err() != nil {
+			return
+		}
+		if dir == "" {
+			continue
+		}
+		if l.selector != nil || l.executor != nil {
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				if !yield(externalCandidate{}, err) {
+					return
+				}
+				continue
 			}
+			dir = abs
+		}
+		// Windows can report a regular file as an empty directory to ReadDir.
+		if l.selector != nil && l.host.goos() == "windows" && l.host.fileReadable(dir) {
+			if !yield(externalCandidate{}, fmt.Errorf("read external dir %s: not a directory", dir)) {
+				return
+			}
+			continue
 		}
 		entries, err := l.host.readDir(dir)
 		if err != nil {
@@ -159,10 +174,9 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 				continue
 			}
 			err = fmt.Errorf("read external dir %s: %w", dir, err)
-			if l.mode == externalFactLoaderCLI {
-				return nil, nil, err
+			if !yield(externalCandidate{}, err) {
+				return
 			}
-			failures = append(failures, err)
 			continue
 		}
 		slices.SortFunc(entries, func(a, b os.DirEntry) int {
@@ -170,7 +184,7 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 		})
 		for _, entry := range entries {
 			if l.s.Context().Err() != nil {
-				return facts, failures, nil
+				return
 			}
 			if l.blocked[strings.ToLower(entry.Name())] {
 				l.s.debug(fmt.Sprintf("External fact file %s blocked.", entry.Name()))
@@ -190,42 +204,78 @@ func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
 			info, err := entry.Info()
 			if err != nil {
 				err = fmt.Errorf("stat external fact %s: %w", path, err)
-				if l.mode == externalFactLoaderCLI {
-					return nil, nil, err
+				if !yield(externalCandidate{}, err) {
+					return
 				}
-				failures = append(failures, err)
 				continue
 			}
-			start := l.s.startTiming()
-			loaded, err := l.loadExternalFactFile(path, info.Mode())
-			recordTiming(start, loaded)
-			if err != nil {
-				if l.mode == externalFactLoaderCLI {
-					if errors.Is(err, errExternalFactExec) || l.s.Context().Err() != nil && errors.Is(err, l.s.Context().Err()) {
-						continue
-					}
-					return nil, nil, err
-				}
-				failures = append(failures, err)
+			kind := l.sourceKind(path, info.Mode())
+			if kind == "" {
 				continue
 			}
-			if l.cache != nil {
-				origin, err := filepath.Abs(path)
-				if err != nil {
-					origin = path
-				}
-				for i := range loaded {
-					loaded[i].source = origin
-				}
+			source := ExternalSource{Path: path, Kind: kind}
+			if l.selector != nil || l.executor != nil {
+				source.ID = ExternalSourceID{new(byte)}
 			}
-			if len(nativeNames) != 0 {
-				loaded = slices.DeleteFunc(loaded, func(fact ResolvedFact) bool {
-					_, exists := nativeNames[fact.Name]
-					return exists
-				})
+			if !yield(externalCandidate{source, i}, nil) {
+				return
 			}
-			facts = append(facts, loaded...)
 		}
+	}
+}
+
+func (l externalFactLoader) loadDirFacts() ([]ResolvedFact, []error, error) {
+	facts := []ResolvedFact{}
+	var failures []error
+	var nativeNames map[string]int
+	for candidate, err := range l.sources {
+		if l.s.Context().Err() != nil {
+			return facts, failures, nil
+		}
+		if err != nil {
+			if l.mode == externalFactLoaderCLI {
+				return nil, nil, err
+			}
+			failures = append(failures, err)
+			continue
+		}
+		path := candidate.Path
+		// The first default directory is native. Keep execution order independent of precedence.
+		if candidate.dir > 0 && nativeNames == nil && l.overrides != nil {
+			nativeNames = factWinnerIndexes(facts)
+			for _, name := range l.overrides {
+				delete(nativeNames, name)
+			}
+		}
+		start := l.s.startTiming()
+		loaded, err := l.loadSource(candidate.ExternalSource)
+		recordTiming(start, loaded)
+		if err != nil {
+			if l.mode == externalFactLoaderCLI {
+				if errors.Is(err, errExternalFactExec) || l.s.Context().Err() != nil && errors.Is(err, l.s.Context().Err()) {
+					continue
+				}
+				return nil, nil, err
+			}
+			failures = append(failures, err)
+			continue
+		}
+		if l.cache != nil {
+			origin, err := filepath.Abs(path)
+			if err != nil {
+				origin = path
+			}
+			for i := range loaded {
+				loaded[i].source = origin
+			}
+		}
+		if len(nativeNames) != 0 {
+			loaded = slices.DeleteFunc(loaded, func(fact ResolvedFact) bool {
+				_, exists := nativeNames[fact.Name]
+				return exists
+			})
+		}
+		facts = append(facts, loaded...)
 	}
 	return facts, failures, nil
 }
@@ -437,10 +487,29 @@ func ExternalFactGroups(dirs []string) ([]FactGroup, error) {
 	return groups, nil
 }
 
-func (l externalFactLoader) loadExternalFactFile(path string, mode os.FileMode) ([]ResolvedFact, error) {
-	load := l.externalFileLoader(path, mode)
-	if load == nil {
-		return nil, nil
+func (l externalFactLoader) loadSource(source ExternalSource) ([]ResolvedFact, error) {
+	path := source.Path
+	var load func(string) ([]ResolvedFact, error)
+	switch source.Kind {
+	case ExternalText:
+		load = l.loadExternalTxtFacts
+	case ExternalJSON:
+		load = l.loadExternalJSONFacts
+	case ExternalYAML:
+		load = l.loadExternalYAMLFacts
+	default:
+		if l.executor != nil {
+			facts, err := l.executeCustom(source)
+			for i := range facts {
+				facts[i].skipNamedCache = true
+			}
+			return facts, err
+		}
+		if source.Kind == ExternalPowerShell {
+			load = l.loadExternalPowerShellFacts
+		} else {
+			load = l.loadExternalExecutableFacts
+		}
 	}
 	cachePath, ttl := l.cache.externalSourcePath(path, l.blocked)
 	var facts []ResolvedFact
@@ -461,59 +530,59 @@ func (l externalFactLoader) loadExternalFactFile(path string, mode os.FileMode) 
 	if l.cache != nil {
 		if _, configured := l.cache.ttls[filepath.Base(path)]; configured {
 			for i := range facts {
-				facts[i].filenameTTL = true
+				facts[i].skipNamedCache = true
 			}
 		}
 	}
 	return facts, err
 }
 
-func (l externalFactLoader) externalFileLoader(path string, mode os.FileMode) func(string) ([]ResolvedFact, error) {
+func (l externalFactLoader) sourceKind(path string, mode os.FileMode) ExternalSourceKind {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".txt":
 		if !mode.IsRegular() {
-			return nil
+			return ""
 		}
-		return l.loadExternalTxtFacts
+		return ExternalText
 	case ".json":
 		if !mode.IsRegular() {
-			return nil
+			return ""
 		}
-		return l.loadExternalJSONFacts
+		return ExternalJSON
 	case ".yaml", ".yml":
 		if !mode.IsRegular() {
-			return nil
+			return ""
 		}
-		return l.loadExternalYAMLFacts
+		return ExternalYAML
 	case ".rb":
 		l.s.warn(fmt.Sprintf("Ruby fact files are not supported by the Go port; skipping %s. Rewrite it as an executable external fact (see docs/CUSTOM_FACT_MIGRATION.md).", path))
-		return nil
+		return ""
 	case ".ps1":
 		if l.host.goos() == "windows" {
 			if !l.host.externalFactResolutionRunning() {
-				return l.loadExternalPowerShellFacts
+				return ExternalPowerShell
 			}
-			return nil
+			return ""
 		}
 		if mode.IsRegular() && mode&0o111 != 0 && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts
+			return ExternalExecutable
 		}
-		return nil
+		return ""
 	default:
 		if l.host.goos() != "windows" && windowsExecutableExternalFactExt(ext) {
-			return nil
+			return ""
 		}
 		if l.host.goos() == "windows" && windowsExecutableExternalFactExt(ext) && mode.IsRegular() && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts
+			return ExternalExecutable
 		}
 		if mode.IsRegular() && mode&0o111 != 0 && !l.host.externalFactResolutionRunning() {
-			return l.loadExternalExecutableFacts
+			return ExternalExecutable
 		}
 		if mode.IsRegular() {
 			reportEmptyStructuredExternalFact(l.s, path)
 		}
-		return nil
+		return ""
 	}
 }
 
@@ -624,10 +693,24 @@ func fileReadable(path string) bool {
 var errExternalFactExec = errors.New("executable external fact failed")
 
 func (l externalFactLoader) loadExternalCommandFacts(name, warningName string, args ...string) ([]ResolvedFact, error) {
+	return l.commandFacts(warningName, func(ctx context.Context) ([]byte, []byte, error) {
+		return l.host.runCommand(ctx, name, args...)
+	})
+}
+
+func (l externalFactLoader) executeCustom(source ExternalSource) ([]ResolvedFact, error) {
+	return l.commandFacts(source.Path, func(ctx context.Context) ([]byte, []byte, error) {
+		return captureExternalOutput(ctx, func(ctx context.Context, stdout, stderr io.Writer) error {
+			return l.executor(ctx, source, stdout, stderr)
+		})
+	})
+}
+
+func (l externalFactLoader) commandFacts(warningName string, run func(context.Context) ([]byte, []byte, error)) ([]ResolvedFact, error) {
 	ctx, cancel := context.WithTimeout(l.s.Context(), externalFactCommandTimeout)
 	defer cancel()
 
-	out, stderr, err := l.host.runCommand(ctx, name, args...)
+	out, stderr, err := run(ctx)
 	if parentErr := l.s.Context().Err(); parentErr != nil {
 		return nil, fmt.Errorf("execute external fact %s: %w", warningName, parentErr)
 	}
@@ -665,19 +748,22 @@ func runExternalFactCommand(ctx context.Context, name string, args ...string) ([
 	if unquoted, err := strconv.Unquote(name); err == nil {
 		cmdName = unquoted
 	}
+	return captureExternalOutput(ctx, func(ctx context.Context, stdout, stderr io.Writer) error {
+		cmd := exec.CommandContext(ctx, cmdName, args...)
+		cmd.WaitDelay = commandPipeGrace
+		cmd.Env = append(os.Environ(), externalFactResolutionEnv+"=1")
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return cmd.Run()
+	})
+}
+
+func captureExternalOutput(ctx context.Context, run func(context.Context, io.Writer, io.Writer) error) ([]byte, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, cmdName, args...)
-	cmd.WaitDelay = commandPipeGrace
-	cmd.Env = append(os.Environ(), externalFactResolutionEnv+"=1")
-	var stdout, stderr limitedBuffer
-	stdout.limit = externalFactMaxBytes
-	stderr.limit = externalFactMaxBytes
-	stdout.cancel = cancel
-	stderr.cancel = cancel
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout := limitedBuffer{limit: externalFactMaxBytes, cancel: cancel}
+	stderr := limitedBuffer{limit: externalFactMaxBytes, cancel: cancel}
+	err := run(ctx, &stdout, &stderr)
 	if stdout.tooLarge || stderr.tooLarge {
 		err = ErrExternalFactTooLarge
 	}
@@ -821,6 +907,9 @@ func (b *limitedBuffer) Bytes() []byte {
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	if b.limit <= 0 {
 		b.markTooLarge()
 		return 0, ErrExternalFactTooLarge

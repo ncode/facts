@@ -880,23 +880,9 @@ func TestLoadExternalFacts_yamlFacts(t *testing.T) {
 }
 
 func TestExternalFactLoader_ignoresNonRegularStructuredFiles(t *testing.T) {
-	opened := false
-	host := &fakeExternalFactLoaderHost{
-		openFunc: func(string) (io.ReadCloser, error) {
-			opened = true
-			return io.NopCloser(strings.NewReader(`{"site":"lab"}`)), nil
-		},
-	}
-
-	got, err := externalFactLoader{s: testSession, host: host}.loadExternalFactFile("site.json", os.ModeNamedPipe)
-	if err != nil {
-		t.Fatalf("loadExternalFactFile() err = %v, want nil", err)
-	}
-	if len(got) != 0 {
-		t.Fatalf("loadExternalFactFile() = %#v, want no facts", got)
-	}
-	if opened {
-		t.Fatal("loadExternalFactFile opened non-regular structured file")
+	loader := externalFactLoader{s: testSession, host: &fakeExternalFactLoaderHost{}}
+	if kind := loader.sourceKind("site.json", os.ModeNamedPipe); kind != "" {
+		t.Fatalf("non-regular file eligible as %q", kind)
 	}
 }
 
@@ -2168,5 +2154,93 @@ func BenchmarkLoadExternalFactsForTest(b *testing.B) {
 		if len(facts) != 7 {
 			b.Fatalf("loadExternalFactsForTest(testSession) len = %d, want 7", len(facts))
 		}
+	}
+}
+
+func TestCustomExternalExecutionBounds(t *testing.T) {
+	for _, mode := range []string{"stdout", "stderr", "deadline", "parent"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				loader := externalFactLoader{s: NewSessionContext(ctx), executor: func(ctx context.Context, s ExternalSource, out, stderr io.Writer) error {
+					switch mode {
+					case "parent":
+						cancel()
+					case "deadline":
+					default:
+						if mode == "stderr" {
+							out = stderr
+						}
+						if n, err := out.Write(make([]byte, externalFactMaxBytes)); n != externalFactMaxBytes || err != nil {
+							t.Fatalf("boundary write = %d, %v", n, err)
+						}
+						if n, err := out.Write(nil); n != 0 || err != nil || ctx.Err() != nil {
+							t.Fatalf("empty write = %d, %v, context %v", n, err, ctx.Err())
+						}
+						if _, err := out.Write([]byte{1}); !errors.Is(err, ErrExternalFactTooLarge) {
+							t.Fatal(err)
+						}
+					}
+					<-ctx.Done()
+					return nil
+				}}
+				facts, err := loader.executeCustom(ExternalSource{Path: "fixture", Kind: ExternalExecutable})
+				if err == nil || len(facts) != 0 || mode == "parent" && !errors.Is(err, context.Canceled) || (mode == "stdout" || mode == "stderr") && !errors.Is(err, ErrExternalFactTooLarge) {
+					t.Fatalf("facts=%v error=%v", facts, err)
+				}
+			})
+		})
+	}
+}
+
+func TestCustomPowerShellSelection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fixture.ps1")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	host := &fakeExternalFactLoaderHost{goosValue: "windows"}
+	loader := externalFactLoader{dirs: []string{dir}, host: host, mode: externalFactLoaderLibrary, executor: func(ctx context.Context, source ExternalSource, out, stderr io.Writer) error {
+		if source.Kind != ExternalPowerShell || source.Path != path {
+			t.Fatalf("source=%v", source)
+		}
+		_, err := io.WriteString(out, "site=fixture")
+		return err
+	}}
+	facts, err := loader.load()
+	if err != nil || len(facts) != 1 || facts[0].Value != "fixture" || len(host.runCommandNames) != 0 {
+		t.Fatalf("facts=%v error=%v", facts, err)
+	}
+}
+
+func TestWindowsSelectionRejectsFileAsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "collector.exe")
+	missing := filepath.Join(dir, "missing")
+	host := &fakeExternalFactLoaderHost{
+		goosValue:        "windows",
+		fileReadableFunc: func(path string) bool { return path == file },
+		readDirFunc: func(path string) ([]os.DirEntry, error) {
+			if path == missing {
+				return nil, os.ErrNotExist
+			}
+			return nil, nil
+		},
+	}
+	calls := 0
+	loader := externalFactLoader{
+		host: host, mode: externalFactLoaderLibrary, dirs: []string{missing, dir},
+		selector: func(context.Context, []ExternalSource) ([]ExternalSourceID, error) {
+			calls++
+			return nil, nil
+		},
+	}
+	if _, err := loader.load(); err != nil || calls != 1 {
+		t.Fatalf("missing and empty directories: calls=%d err=%v", calls, err)
+	}
+	loader.dirs = append(loader.dirs, file)
+	if _, err := loader.load(); err == nil || calls != 1 {
+		t.Fatalf("regular file: calls=%d err=%v", calls, err)
 	}
 }

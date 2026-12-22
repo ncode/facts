@@ -4,6 +4,10 @@
 
 ### Added
 
+- Select eligible external files before loading with `facts.WithExternalSelector`
+  or supply a bounded runner with `facts.WithExternalExecutor`. Both are opt-in.
+  Existing callers need no changes. Custom execution bypasses persistent caching.
+
 - Use `facts.WithoutCoreFacts()` for registered or external inventory without
   running core resolvers. Existing callers need no changes.
 

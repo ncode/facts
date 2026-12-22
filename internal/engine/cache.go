@@ -91,7 +91,7 @@ func (fc *FactCache) applyNamedCache(ctx context.Context, facts []ResolvedFact, 
 }
 
 func namedCacheOrigin(fact ResolvedFact, namespace string, cli bool) (string, bool) {
-	if fact.filenameTTL {
+	if fact.skipNamedCache {
 		return "", false
 	}
 	var scope string

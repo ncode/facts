@@ -14,17 +14,17 @@ import (
 
 // ResolvedFact is a fact value after resolution and before presentation.
 type ResolvedFact struct {
-	Name        string
-	Value       any
-	UserQuery   string
-	Type        string
-	elapsed     time.Duration
-	source      string
-	filenameTTL bool
-	flat        bool
-	present     bool
-	rejected    bool
-	cacheHit    bool
+	Name           string
+	Value          any
+	UserQuery      string
+	Type           string
+	elapsed        time.Duration
+	source         string
+	skipNamedCache bool
+	flat           bool
+	present        bool
+	rejected       bool
+	cacheHit       bool
 }
 
 func hasResolvedValue(fact ResolvedFact) bool {
