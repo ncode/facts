@@ -161,6 +161,13 @@ func (l externalFactLoader) walk(yield func(externalCandidate, error) bool) {
 			}
 			dir = abs
 		}
+		// Windows can report a regular file as an empty directory to ReadDir.
+		if l.selector != nil && l.host.goos() == "windows" && l.host.fileReadable(dir) {
+			if !yield(externalCandidate{}, fmt.Errorf("read external dir %s: not a directory", dir)) {
+				return
+			}
+			continue
+		}
 		entries, err := l.host.readDir(dir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {

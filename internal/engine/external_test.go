@@ -2213,3 +2213,34 @@ func TestCustomPowerShellSelection(t *testing.T) {
 		t.Fatalf("facts=%v error=%v", facts, err)
 	}
 }
+
+func TestWindowsSelectionRejectsFileAsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "collector.exe")
+	missing := filepath.Join(dir, "missing")
+	host := &fakeExternalFactLoaderHost{
+		goosValue:        "windows",
+		fileReadableFunc: func(path string) bool { return path == file },
+		readDirFunc: func(path string) ([]os.DirEntry, error) {
+			if path == missing {
+				return nil, os.ErrNotExist
+			}
+			return nil, nil
+		},
+	}
+	calls := 0
+	loader := externalFactLoader{
+		host: host, mode: externalFactLoaderLibrary, dirs: []string{missing, dir},
+		selector: func(context.Context, []ExternalSource) ([]ExternalSourceID, error) {
+			calls++
+			return nil, nil
+		},
+	}
+	if _, err := loader.load(); err != nil || calls != 1 {
+		t.Fatalf("missing and empty directories: calls=%d err=%v", calls, err)
+	}
+	loader.dirs = append(loader.dirs, file)
+	if _, err := loader.load(); err == nil || calls != 1 {
+		t.Fatalf("regular file: calls=%d err=%v", calls, err)
+	}
+}
